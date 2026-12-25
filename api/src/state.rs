@@ -1,0 +1,79 @@
+use anyhow::Result;
+use sqlx::PgPool;
+
+use crate::config::Config;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub cfg: Config,
+    /// 登录失败限速：username -> (失败次数, 窗口起始秒)
+    pub login_limits: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, (u32, i64)>>>,
+}
+
+impl AppState {
+    /// 记录一次登录失败，返回当前窗口内失败次数
+    pub async fn note_login_fail(&self, username: &str) -> u32 {
+        let mut m = self.login_limits.lock().await;
+        let now = chrono::Utc::now().timestamp();
+        let e = m.entry(username.to_string()).or_insert((0, now));
+        if now - e.1 > 300 {
+            *e = (0, now);
+        }
+        e.0 += 1;
+        e.0
+    }
+    /// 清除失败计数（登录成功）
+    pub async fn clear_login_fail(&self, username: &str) {
+        self.login_limits.lock().await.remove(username);
+    }
+    /// 当前失败次数
+    pub async fn login_fail_count(&self, username: &str) -> u32 {
+        let m = self.login_limits.lock().await;
+        let now = chrono::Utc::now().timestamp();
+        m.get(username).map(|(n, t)| if now - *t > 300 { 0 } else { *n }).unwrap_or(0)
+    }
+}
+
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_p2.sql"),
+    include_str!("../migrations/003_p2_2.sql"),
+    include_str!("../migrations/004_p2_3.sql"),
+    include_str!("../migrations/005_p2_fix.sql"),
+    include_str!("../migrations/006_p3_1.sql"),
+    include_str!("../migrations/007_p3_3.sql"),
+    include_str!("../migrations/008_p4.sql"),
+    include_str!("../migrations/009_p4_3.sql"),
+    include_str!("../migrations/010_p4_4.sql"),
+    include_str!("../migrations/011_p4_5.sql"),
+    include_str!("../migrations/012_p5_perms.sql"),
+];
+
+pub async fn run_migrations(pool: &PgPool) -> Result<()> {
+    // 逐条执行：按 ; 切分，但先剥掉 -- 注释行（注释可能与语句同一 chunk）
+    for sql in MIGRATIONS.iter() {
+    for stmt in sql.split(';') {
+        let cleaned: String = stmt
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let s = cleaned.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(s.to_string()))
+            .execute(pool)
+            .await
+        {
+            let msg = e.to_string();
+            if msg.contains("already exists") || msg.contains("duplicate") {
+                continue;
+            }
+            return Err(e.into());
+        }
+    }
+    }
+    Ok(())
+}

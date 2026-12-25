@@ -1,0 +1,30 @@
+-- P4-1: 2FA（TOTP + 备用码）
+
+CREATE TABLE IF NOT EXISTS user_2fa (
+    user_id BIGINT PRIMARY KEY,
+    secret VARCHAR(128) NOT NULL DEFAULT '',
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS user_backup_codes (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    code_hash VARCHAR(128) NOT NULL DEFAULT '',
+    used BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_backup_codes_user ON user_backup_codes (user_id);
+
+-- P4-2: SMTP 配置
+CREATE TABLE IF NOT EXISTS smtp_config (
+    id BIGSERIAL PRIMARY KEY,
+    host VARCHAR(128) NOT NULL DEFAULT '',
+    port INT NOT NULL DEFAULT 587,
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    password VARCHAR(256) NOT NULL DEFAULT '',
+    from_addr VARCHAR(128) NOT NULL DEFAULT '',
+    tls BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -1,0 +1,188 @@
+-- users
+CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY,
+    username VARCHAR(64) NOT NULL DEFAULT '' UNIQUE,
+    email VARCHAR(128) NOT NULL DEFAULT '',
+    password VARCHAR(256) NOT NULL DEFAULT '',
+    nickname VARCHAR(128) NOT NULL DEFAULT '',
+    avatar VARCHAR(256) NOT NULL DEFAULT '',
+    group_id BIGINT NOT NULL DEFAULT 0,
+    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    status INT NOT NULL DEFAULT 1,
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- groups
+CREATE TABLE IF NOT EXISTS groups (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    type INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- device groups
+CREATE TABLE IF NOT EXISTS device_groups (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- peers
+CREATE TABLE IF NOT EXISTS peers (
+    row_id BIGSERIAL PRIMARY KEY,
+    id VARCHAR(64) NOT NULL DEFAULT '',
+    cpu VARCHAR(128) NOT NULL DEFAULT '',
+    hostname VARCHAR(128) NOT NULL DEFAULT '',
+    memory VARCHAR(64) NOT NULL DEFAULT '',
+    os VARCHAR(64) NOT NULL DEFAULT '',
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    uuid VARCHAR(128) NOT NULL DEFAULT '',
+    version VARCHAR(64) NOT NULL DEFAULT '',
+    user_id BIGINT NOT NULL DEFAULT 0,
+    last_online_time BIGINT NOT NULL DEFAULT 0,
+    last_online_ip VARCHAR(64) NOT NULL DEFAULT '',
+    group_id BIGINT NOT NULL DEFAULT 0,
+    alias VARCHAR(128) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_peers_id ON peers (id);
+CREATE INDEX IF NOT EXISTS idx_peers_uuid ON peers (uuid);
+CREATE INDEX IF NOT EXISTS idx_peers_user_id ON peers (user_id);
+
+-- tags
+CREATE TABLE IF NOT EXISTS tags (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    user_id BIGINT NOT NULL DEFAULT 0,
+    color BIGINT NOT NULL DEFAULT 0,
+    collection_id BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- address books
+CREATE TABLE IF NOT EXISTS address_books (
+    row_id BIGSERIAL PRIMARY KEY,
+    id VARCHAR(128) NOT NULL DEFAULT '',
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    password VARCHAR(128) NOT NULL DEFAULT '',
+    hostname VARCHAR(128) NOT NULL DEFAULT '',
+    alias VARCHAR(128) NOT NULL DEFAULT '',
+    platform VARCHAR(64) NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    hash VARCHAR(128) NOT NULL DEFAULT '',
+    user_id BIGINT NOT NULL DEFAULT 0,
+    force_always_relay BOOLEAN NOT NULL DEFAULT FALSE,
+    rdp_port VARCHAR(16) NOT NULL DEFAULT '',
+    rdp_username VARCHAR(128) NOT NULL DEFAULT '',
+    online BOOLEAN NOT NULL DEFAULT FALSE,
+    login_name VARCHAR(128) NOT NULL DEFAULT '',
+    same_server BOOLEAN NOT NULL DEFAULT FALSE,
+    collection_id BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS address_book_collections (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS address_book_collection_rules (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    collection_id BIGINT NOT NULL DEFAULT 0,
+    rule INT NOT NULL DEFAULT 0,
+    type INT NOT NULL DEFAULT 1,
+    to_id BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- user tokens
+CREATE TABLE IF NOT EXISTS user_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    device_uuid VARCHAR(128) NOT NULL DEFAULT '',
+    device_id VARCHAR(128) NOT NULL DEFAULT '',
+    token TEXT NOT NULL DEFAULT '',
+    expired_at BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_user_tokens_token ON user_tokens (token);
+
+-- login logs
+CREATE TABLE IF NOT EXISTS login_logs (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    client VARCHAR(32) NOT NULL DEFAULT '',
+    device_id VARCHAR(64) NOT NULL DEFAULT '',
+    uuid VARCHAR(64) NOT NULL DEFAULT '',
+    ip VARCHAR(64) NOT NULL DEFAULT '',
+    type VARCHAR(16) NOT NULL DEFAULT '',
+    platform VARCHAR(32) NOT NULL DEFAULT '',
+    user_token_id BIGINT NOT NULL DEFAULT 0,
+    is_deleted SMALLINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- audit
+CREATE TABLE IF NOT EXISTS audit_conns (
+    id BIGSERIAL PRIMARY KEY,
+    action VARCHAR(16) NOT NULL DEFAULT '',
+    conn_id BIGINT NOT NULL DEFAULT 0,
+    peer_id VARCHAR(64) NOT NULL DEFAULT '',
+    from_peer VARCHAR(64) NOT NULL DEFAULT '',
+    from_name VARCHAR(64) NOT NULL DEFAULT '',
+    ip VARCHAR(64) NOT NULL DEFAULT '',
+    session_id VARCHAR(64) NOT NULL DEFAULT '',
+    type INT NOT NULL DEFAULT 0,
+    uuid VARCHAR(64) NOT NULL DEFAULT '',
+    close_time BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS audit_files (
+    id BIGSERIAL PRIMARY KEY,
+    from_peer VARCHAR(64) NOT NULL DEFAULT '',
+    info TEXT NOT NULL DEFAULT '',
+    is_file BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- share records
+CREATE TABLE IF NOT EXISTS share_records (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL DEFAULT 0,
+    peer_id VARCHAR(64) NOT NULL DEFAULT '',
+    share_token VARCHAR(128) NOT NULL DEFAULT '',
+    password_type VARCHAR(32) NOT NULL DEFAULT '',
+    password VARCHAR(128) NOT NULL DEFAULT '',
+    expire BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- server cmds
+CREATE TABLE IF NOT EXISTS server_cmds (
+    id BIGSERIAL PRIMARY KEY,
+    cmd VARCHAR(64) NOT NULL DEFAULT '',
+    alias VARCHAR(64) NOT NULL DEFAULT '',
+    option VARCHAR(128) NOT NULL DEFAULT '',
+    explain TEXT NOT NULL DEFAULT '',
+    target VARCHAR(16) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

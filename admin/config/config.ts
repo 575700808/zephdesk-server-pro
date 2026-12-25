@@ -1,0 +1,55 @@
+import { defineConfig } from "@umijs/max";
+
+export default defineConfig({
+  antd: {},
+  access: {},
+  model: {},
+  initialState: {},
+  request: {},
+  layout: false,
+  base: "/console/admin/",
+  publicPath: "/console/admin/",
+  history: { type: "browser" },
+  title: "ZephDesk Console",
+  routes: [
+    { path: "/login", component: "@/pages/Login" },
+    {
+      path: "/",
+      component: "@/layouts/AdminLayout",
+      routes: [
+        { path: "/", redirect: "/welcome" },
+        { path: "/welcome", component: "@/pages/Welcome" },
+        { path: "/devices", component: "@/pages/Devices" },
+        { path: "/devices/create", component: "@/pages/Devices/Create" },
+        { path: "/users", component: "@/pages/Users" },
+        { path: "/groups", component: "@/pages/Groups" },
+        { path: "/address-books", component: "@/pages/AddressBook" },
+        { path: "/logs/connection", component: "@/pages/Logs" },
+        { path: "/logs/file", component: "@/pages/Logs" },
+        { path: "/logs/alarm", component: "@/pages/Logs" },
+        { path: "/logs/console", component: "@/pages/Logs" },
+        { path: "/settings/api-token", component: "@/pages/Settings/ApiToken" },
+        { path: "/settings/*", component: "@/pages/Settings" },
+        { path: "/strategies", component: "@/pages/Strategies" },
+        { path: "/custom-clients", component: "@/pages/Welcome" },
+        { path: "/roles", component: "@/pages/Roles" },
+        { path: "/org", component: "@/pages/Org" },
+      ],
+    },
+    {
+      path: "/user",
+      component: "@/layouts/UserLayout",
+      routes: [
+        { path: "/user", redirect: "/user/devices" },
+        { path: "/user/devices", component: "@/pages/UserPanel/Devices" },
+        { path: "/user/address-books", component: "@/pages/UserPanel/AddressBook" },
+        { path: "/user/account", component: "@/pages/UserPanel/Account" },
+      ],
+    },
+  ],
+  npmClient: "npm",
+  esbuildMinifyIIFE: true,
+  proxy: {
+    "/api": { target: "http://10.1.1.131:21199", changeOrigin: true },
+  },
+});

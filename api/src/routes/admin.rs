@@ -1,0 +1,2406 @@
+use std::collections::HashMap;
+
+use axum::{
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{delete, get, post, put},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::models::*;
+use crate::routes::{bearer, ok, page, pagination, AppError};
+use crate::state::AppState;
+
+type AResult = Result<Json<Value>, AppError>;
+
+pub fn router(state: AppState) -> Router<AppState> {
+    let public = Router::new()
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/login-options", get(login_options));
+
+    let protected = Router::new()
+        .route("/user/current", get(user_current))
+        .route("/user/changeCurPwd", post(change_cur_pwd))
+        .route("/user/list", get(user_list))
+        .route("/user/detail/{id}", get(user_detail))
+        .route("/user/create", post(user_create))
+        .route("/user/update", post(user_update))
+        .route("/user/delete", post(user_delete))
+        .route("/user/changePwd", post(user_change_pwd))
+        .route("/group/list", get(group_list))
+        .route("/group/detail/{id}", get(group_detail))
+        .route("/group/create", post(group_create))
+        .route("/group/update", post(group_update))
+        .route("/group/delete", post(group_delete))
+        .route("/device_group/list", get(dg_list))
+        .route("/device_group/detail/{id}", get(dg_detail))
+        .route("/device_group/create", post(dg_create))
+        .route("/device_group/update", post(dg_update))
+        .route("/device_group/delete", post(dg_delete))
+        .route("/peer/list", get(peer_list))
+        .route("/peer/detail/{id}", get(peer_detail))
+        .route("/peer/create", post(peer_create))
+        .route("/peer/update", post(peer_update))
+        .route("/peer/delete", post(peer_delete))
+        .route("/peer/batchDelete", post(peer_batch_delete))
+        .route("/peer/simpleData", post(peer_simple_data))
+        .route("/tag/list", get(tag_list))
+        .route("/tag/detail/{id}", get(tag_detail))
+        .route("/tag/create", post(tag_create))
+        .route("/tag/update", post(tag_update))
+        .route("/tag/delete", post(tag_delete))
+        .route("/address_book/list", get(ab_list))
+        .route("/address_book/create", post(ab_create))
+        .route("/address_book/update", post(ab_update))
+        .route("/address_book/delete", post(ab_delete))
+        .route("/ab_collection/list", get(ab_collection_list))
+        .route("/ab_collection/create", post(ab_collection_create))
+        .route("/ab_collection/update", post(ab_collection_update))
+        .route("/ab_collection/delete", post(ab_collection_delete))
+        .route("/ab_collection/share", post(ab_collection_share))
+        .route("/ab_collection/unshare", post(ab_collection_unshare))
+        .route("/ab_collection/rules", get(ab_collection_rules))
+        .route("/ab_peers/trash", get(ab_trash_list))
+        .route("/ab_peers/restore", post(ab_restore))
+        .route("/audit_conn/list", get(audit_conn_list))
+        .route("/audit_conn/delete", post(audit_conn_delete))
+        .route("/audit_file/list", get(audit_file_list))
+        .route("/audit_file/delete", post(audit_file_delete))
+        .route("/login_log/list", get(login_log_list))
+        .route("/login_log/delete", post(login_log_delete))
+        .route("/user_token/list", get(user_token_list))
+        .route("/user_token/delete", post(user_token_delete))
+        .route("/share_record/list", get(share_list))
+        .route("/share_record/delete", post(share_delete))
+        .route("/config/admin", get(config_admin))
+        .route("/config/server", get(config_server))
+        .route("/config/app", get(config_app))
+        .route("/rustdesk/cmdList", get(cmd_list))
+        .route("/rustdesk/sendCmd", post(send_cmd))
+        .route("/api_token/list", get(api_token_list))
+        .route("/api_token/create", post(api_token_create))
+        .route("/api_token/delete", post(api_token_delete))
+        .route("/api_token/toggle", post(api_token_toggle))
+        .route("/audit_conn/remark", post(audit_conn_remark))
+        .route("/audit_conn/close", post(audit_conn_close))
+        .route("/audit_console/list", get(audit_console_list))
+        .route("/audit_console/delete", post(audit_console_delete))
+        .route("/audit_console/add", post(audit_console_add))
+        .route("/risk_rule/list", get(risk_rule_list))
+        .route("/risk_rule/update", post(risk_rule_update))
+        .route("/risk_rule/delete", post(risk_rule_delete))
+        .route("/peer/permission/list", get(peer_permission_list))
+        .route("/peer/permission/assign", post(peer_permission_assign))
+        .route("/peer/permission/revoke", post(peer_permission_revoke))
+        .route("/access_control/rules", get(access_control_rules_get).post(access_control_rules_set))
+        .route("/access_control/check", post(access_control_check))
+        .route("/strategy/list", get(strategy_list))
+        .route("/strategy/create", post(strategy_create))
+        .route("/strategy/update", post(strategy_update))
+        .route("/strategy/delete", post(strategy_delete))
+        .route("/strategy/bind", post(strategy_bind))
+        .route("/strategy/unbind", post(strategy_unbind))
+        .route("/strategy/bindings", get(strategy_bindings))
+        .route("/security/current", get(security_current))
+        .route("/security/save", post(security_save))
+        .route("/2fa/status", get(twofa_status))
+        .route("/2fa/setup", post(twofa_setup))
+        .route("/2fa/enable", post(twofa_enable))
+        .route("/2fa/disable", post(twofa_disable))
+        .route("/smtp/current", get(smtp_current))
+        .route("/smtp/save", post(smtp_save))
+        .route("/smtp/test", post(smtp_test))
+        .route("/oidc/current", get(oidc_current))
+        .route("/oidc/save", post(oidc_save))
+        .route("/ldap/current", get(ldap_current))
+        .route("/ldap/save", post(ldap_save))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
+
+    let roles = crate::routes::roles::router()
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
+
+    public.merge(protected.merge(roles))
+}
+
+async fn login(
+    State(st): State<AppState>,
+    Json(f): Json<LoginForm>,
+) -> Result<Json<Value>, AppError> {
+    // 登录失败限速：5 分钟内失败 >= 10 次 → 暂时拒绝（429 Too Many Requests）
+    if st.login_fail_count(&f.username).await >= 10 {
+        return Err(AppError { status: axum::http::StatusCode::TOO_MANY_REQUESTS, message: "TooManyAttempts".into() });
+    }
+    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = $1 LIMIT 1")
+        .bind(&f.username)
+        .fetch_optional(&st.pool)
+        .await?;
+    let user = match user {
+        Some(u) if u.password == f.password && !f.password.is_empty() => u,
+        _ => {
+            // 本地用户不存在或密码不符 → 尝试 LDAP 兜底
+            if let Some(u) = ldap_login_fallback(&st, &f.username, &f.password).await {
+                u
+            } else {
+                let n = st.note_login_fail(&f.username).await;
+                tracing::warn!("login failed for {} (attempt {})", f.username, n);
+                return Err(AppError::bad("UsernameOrPasswordError"));
+            }
+        }
+    };
+    let _ = st.clear_login_fail(&f.username).await;
+    if user.status != 1 {
+        return Err(AppError::bad("UserDisabled"));
+    }
+
+    // 2FA：若已启用，必须校验 TOTP 或备用码
+    let twofa = sqlx::query_as::<_, (String, bool)>(
+        "SELECT secret, enabled FROM user_2fa WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some((secret, true)) = twofa {
+        let otp = f.otp.trim();
+        if otp.is_empty() {
+            // 让前端知道要补二次验证码
+            return Err(AppError { status: axum::http::StatusCode::UNAUTHORIZED, message: "Need2FA".into() });
+        }
+        // 先按 TOTP 校验
+        let mut ok = crate::totp::verify(&secret, otp);
+        // 再按备用码校验（一次性）
+        if !ok {
+            let hash = crate::token::hash_token(otp);
+            let used: Option<i64> = sqlx::query_scalar(
+                "UPDATE user_backup_codes SET used = true
+                 WHERE user_id = $1 AND code_hash = $2 AND used = false RETURNING id",
+            )
+            .bind(user.id)
+            .bind(&hash)
+            .fetch_optional(&st.pool)
+            .await
+            .ok()
+            .flatten();
+            ok = used.is_some();
+        }
+        if !ok {
+            // 2FA 失败也计入限速（防暴力尝试 TOTP/备用码）
+            let n = st.note_login_fail(&f.username).await;
+            tracing::warn!("2FA failed for {} (attempt {})", f.username, n);
+            return Err(AppError::bad("InvalidOtp"));
+        }
+    }
+    let token = crate::routes::sign_jwt(&st.cfg.jwt_key, user.id, 7 * 24 * 3600);
+    let exp = chrono::Utc::now().timestamp() + 7 * 24 * 3600;
+    let _ = sqlx::query(
+        "INSERT INTO user_tokens (user_id, token, expired_at) VALUES ($1,$2,$3)",
+    )
+    .bind(user.id)
+    .bind(&token)
+    .bind(exp)
+    .execute(&st.pool)
+    .await;
+    Ok(ok(json!({
+        "access_token": token,
+        "type": "access_token",
+        "user": {"id": user.id, "username": user.username, "is_admin": user.is_admin, "must_change_pwd": user.must_change_pwd},
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginForm {
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    /// 2FA：TOTP 6 位码 或 备用码
+    #[serde(default)]
+    pub otp: String,
+}
+
+async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    if let Some(t) = bearer(&headers) {
+        let _ = sqlx::query("DELETE FROM user_tokens WHERE token = $1")
+            .bind(t)
+            .execute(&st.pool)
+            .await;
+    }
+    Json(json!(null))
+}
+
+async fn login_options(State(st): State<AppState>) -> Json<Value> {
+    // 真实返回：若 OIDC 启用则给出登录入口，否则空数组
+    let enabled: Option<bool> = sqlx::query_scalar::<_, bool>(
+        "SELECT enabled FROM oidc_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    if enabled.unwrap_or(false) {
+        let issuer: String = sqlx::query_scalar(
+            "SELECT issuer FROM oidc_config ORDER BY id LIMIT 1",
+        )
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or_default();
+        Json(json!([{"type": "oidc", "name": "OIDC", "issuer": issuer, "login_url": "/api/auth/oidc/login"}]))
+    } else {
+        Json(json!([]))
+    }
+}
+
+async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult {
+    let u = require(&st, &headers).await?;
+    Ok(ok(json!({
+        "id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
+        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+    })))
+}
+
+async fn change_cur_pwd(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<PwdForm>) -> AResult {
+    let u = require(&st, &headers).await?;
+    if u.password != f.old_password {
+        return Err(AppError::bad("OldPasswordError"));
+    }
+    sqlx::query("UPDATE users SET password = $1, must_change_pwd = FALSE, updated_at = now() WHERE id = $2")
+        .bind(&f.new_password)
+        .bind(u.id)
+        .execute(&st.pool)
+        .await?;
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PwdForm {
+    #[serde(default)]
+    pub old_password: String,
+    #[serde(default)]
+    pub new_password: String,
+}
+
+async fn user_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&st.pool)
+        .await?;
+    let rows = sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY id LIMIT $1 OFFSET $2")
+        .bind(s)
+        .bind((p - 1) * s)
+        .fetch_all(&st.pool)
+        .await?;
+    let list: Vec<Value> = rows
+        .iter()
+        .map(|u| json!({"id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
+            "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+            "remark": u.remark, "created_at": u.created_at, "updated_at": u.updated_at}))
+        .collect();
+    Ok(ok(page(list, total, p, s)))
+}
+
+async fn user_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&st.pool)
+        .await?
+        .ok_or_else(|| AppError::not_found("user not found"))?;
+    Ok(ok(json!({"id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
+        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+        "remark": u.remark})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserInput {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub nickname: String,
+    #[serde(default)]
+    pub group_id: i64,
+    #[serde(default)]
+    pub is_admin: bool,
+    #[serde(default)]
+    pub status: i32,
+    #[serde(default)]
+    pub remark: String,
+    #[serde(default)]
+    pub role_id: i64,
+    #[serde(default)]
+    pub company_id: i64,
+    #[serde(default)]
+    pub department_id: i64,
+    #[serde(default)]
+    pub location_id: i64,
+}
+
+async fn user_create(State(st): State<AppState>, Json(f): Json<UserInput>) -> AResult {
+    let status = if f.status == 0 { 1 } else { f.status };
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (username, password, email, nickname, group_id, is_admin, status, remark, role_id, company_id, department_id, location_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
+    )
+    .bind(&f.username)
+    .bind(&f.password)
+    .bind(&f.email)
+    .bind(&f.nickname)
+    .bind(f.group_id)
+    .bind(f.is_admin)
+    .bind(status)
+    .bind(&f.remark)
+    .bind(f.role_id)
+    .bind(f.company_id)
+    .bind(f.department_id)
+    .bind(f.location_id)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!({"id": id})))
+}
+
+async fn user_update(State(st): State<AppState>, Json(f): Json<UserInput>) -> AResult {
+    // 用户名唯一冲突：先查是否存在同名的其他用户
+    if !f.username.trim().is_empty() {
+        let dup: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE username = $1 AND id <> $2 LIMIT 1",
+        )
+        .bind(&f.username)
+        .bind(f.id)
+        .fetch_optional(&st.pool)
+        .await?;
+        if dup.is_some() {
+            return Err(AppError::bad("UsernameExists"));
+        }
+    }
+    let res = sqlx::query(
+        "UPDATE users SET username=$1, email=$2, nickname=$3, group_id=$4, is_admin=$5, status=$6, remark=$7, role_id=$8, company_id=$9, department_id=$10, location_id=$11, updated_at=now() WHERE id=$12",
+    )
+    .bind(&f.username)
+    .bind(&f.email)
+    .bind(&f.nickname)
+    .bind(f.group_id)
+    .bind(f.is_admin)
+    .bind(f.status)
+    .bind(&f.remark)
+    .bind(f.role_id)
+    .bind(f.company_id)
+    .bind(f.department_id)
+    .bind(f.location_id)
+    .bind(f.id)
+    .execute(&st.pool)
+    .await;
+    if let Err(e) = res {
+        // DB 唯一约束（并发兜底）
+        let msg = e.to_string();
+        if msg.contains("duplicate") || msg.contains("unique") {
+            return Err(AppError::bad("UsernameExists"));
+        }
+        return Err(e.into());
+    }
+    Ok(ok("success"))
+}
+
+async fn user_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IdForm {
+    #[serde(default)]
+    pub id: i64,
+}
+
+async fn user_change_pwd(State(st): State<AppState>, Json(f): Json<ChangePwdForm>) -> AResult {
+    sqlx::query("UPDATE users SET password = $1, updated_at = now() WHERE id = $2")
+        .bind(&f.password)
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?;
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePwdForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub password: String,
+}
+
+// group
+async fn group_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM groups").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, Group>("SELECT * FROM groups ORDER BY id LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn group_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    let g = sqlx::query_as::<_, Group>("SELECT * FROM groups WHERE id = $1")
+        .bind(id).fetch_optional(&st.pool).await?
+        .ok_or_else(|| AppError::not_found("group not found"))?;
+    Ok(ok(g))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GroupInput {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, rename = "type")]
+    pub group_type: i32,
+}
+
+async fn group_create(State(st): State<AppState>, Json(f): Json<GroupInput>) -> AResult {
+    let t = if f.group_type == 0 { 1 } else { f.group_type };
+    let id: i64 = sqlx::query_scalar("INSERT INTO groups (name, type) VALUES ($1,$2) RETURNING id")
+        .bind(&f.name).bind(t).fetch_one(&st.pool).await?;
+    Ok(ok(json!({"id": id})))
+}
+
+async fn group_update(State(st): State<AppState>, Json(f): Json<GroupInput>) -> AResult {
+    sqlx::query("UPDATE groups SET name=$1, type=$2, updated_at=now() WHERE id=$3")
+        .bind(&f.name).bind(f.group_type).bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn group_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM groups WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+// device group
+async fn dg_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM device_groups").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, DeviceGroup>("SELECT * FROM device_groups ORDER BY id LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn dg_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    let g = sqlx::query_as::<_, DeviceGroup>("SELECT * FROM device_groups WHERE id = $1")
+        .bind(id).fetch_optional(&st.pool).await?
+        .ok_or_else(|| AppError::not_found("not found"))?;
+    Ok(ok(g))
+}
+
+async fn dg_create(State(st): State<AppState>, Json(f): Json<GroupInput>) -> AResult {
+    let id: i64 = sqlx::query_scalar("INSERT INTO device_groups (name) VALUES ($1) RETURNING id")
+        .bind(&f.name).fetch_one(&st.pool).await?;
+    Ok(ok(json!({"id": id})))
+}
+
+async fn dg_update(State(st): State<AppState>, Json(f): Json<GroupInput>) -> AResult {
+    sqlx::query("UPDATE device_groups SET name=$1, updated_at=now() WHERE id=$2")
+        .bind(&f.name).bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn dg_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM device_groups WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+// peers
+async fn peer_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM peers").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, Peer>("SELECT * FROM peers ORDER BY row_id LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn peer_detail(State(st): State<AppState>, Path(id): Path<String>) -> AResult {
+    let row = sqlx::query_as::<_, Peer>("SELECT * FROM peers WHERE id = $1 OR row_id = $2 LIMIT 1")
+        .bind(&id)
+        .bind(id.parse::<i64>().unwrap_or(0))
+        .fetch_optional(&st.pool).await?
+        .ok_or_else(|| AppError::not_found("peer not found"))?;
+    Ok(ok(row))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeerInput {
+    #[serde(default)]
+    pub row_id: i64,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub group_id: i64,
+    #[serde(default)]
+    pub user_id: i64,
+}
+
+async fn peer_create(State(st): State<AppState>, Json(f): Json<PeerInput>) -> AResult {
+    let id: i64 = sqlx::query_scalar("INSERT INTO peers (id, alias, group_id, user_id) VALUES ($1,$2,$3,$4) RETURNING row_id")
+        .bind(&f.id).bind(&f.alias).bind(f.group_id).bind(f.user_id).fetch_one(&st.pool).await?;
+    Ok(ok(json!({"row_id": id})))
+}
+
+async fn peer_update(State(st): State<AppState>, Json(f): Json<PeerInput>) -> AResult {
+    sqlx::query("UPDATE peers SET alias=$1, group_id=$2, user_id=$3, updated_at=now() WHERE id=$4 OR row_id=$5")
+        .bind(&f.alias).bind(f.group_id).bind(f.user_id).bind(&f.id).bind(f.row_id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn peer_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM peers WHERE row_id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn peer_batch_delete(State(st): State<AppState>, Json(f): Json<IdsForm>) -> AResult {
+    for id in &f.ids {
+        sqlx::query("DELETE FROM peers WHERE row_id = $1").bind(id).execute(&st.pool).await?;
+    }
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IdsForm {
+    #[serde(default)]
+    pub ids: Vec<i64>,
+}
+
+async fn peer_simple_data() -> Json<Value> {
+    ok(json!([]))
+}
+
+// tags
+async fn tag_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM tags").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, Tag>("SELECT * FROM tags ORDER BY id LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn tag_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    let t = sqlx::query_as::<_, Tag>("SELECT * FROM tags WHERE id = $1")
+        .bind(id).fetch_optional(&st.pool).await?
+        .ok_or_else(|| AppError::not_found("tag not found"))?;
+    Ok(ok(t))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagInput {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: i64,
+    #[serde(default)]
+    pub user_id: i64,
+    #[serde(default)]
+    pub collection_id: i64,
+}
+
+async fn tag_create(State(st): State<AppState>, Json(f): Json<TagInput>) -> AResult {
+    let id: i64 = sqlx::query_scalar("INSERT INTO tags (name, color, user_id, collection_id) VALUES ($1,$2,$3,$4) RETURNING id")
+        .bind(&f.name).bind(f.color).bind(f.user_id).bind(f.collection_id).fetch_one(&st.pool).await?;
+    Ok(ok(json!({"id": id})))
+}
+
+async fn tag_update(State(st): State<AppState>, Json(f): Json<TagInput>) -> AResult {
+    sqlx::query("UPDATE tags SET name=$1, color=$2, updated_at=now() WHERE id=$3")
+        .bind(&f.name).bind(f.color).bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn tag_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM tags WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+// address book
+async fn ab_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM address_books").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, AddressBook>("SELECT * FROM address_books ORDER BY row_id LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AbAdminInput {
+    #[serde(default)]
+    pub row_id: i64,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub user_id: i64,
+    #[serde(default)]
+    pub collection_id: i64,
+}
+
+async fn ab_create(State(st): State<AppState>, Json(f): Json<AbAdminInput>) -> AResult {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO address_books (id, username, hostname, alias, user_id, collection_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING row_id",
+    )
+    .bind(&f.id).bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(f.user_id).bind(f.collection_id)
+    .fetch_one(&st.pool).await?;
+    Ok(ok(json!({"row_id": id})))
+}
+
+async fn ab_update(State(st): State<AppState>, Json(f): Json<AbAdminInput>) -> AResult {
+    sqlx::query("UPDATE address_books SET username=$1, hostname=$2, alias=$3, user_id=$4, updated_at=now() WHERE row_id=$5")
+        .bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(f.user_id).bind(f.row_id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn ab_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM address_books WHERE row_id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+// audit
+async fn audit_conn_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let risk: i64 = q.get("risk_level").and_then(|v| v.parse().ok()).unwrap_or(-1);
+    let kw = q.get("keyword").cloned().unwrap_or_default();
+    let has_risk = risk >= 0;
+    let has_kw = !kw.is_empty();
+    let like = format!("%{}%", kw);
+
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_conns
+         WHERE ($1::bool = false OR risk_level = $2)
+           AND ($3::bool = false OR peer_id ILIKE $4 OR from_peer ILIKE $4 OR from_name ILIKE $4 OR remark ILIKE $4)",
+    )
+    .bind(has_risk)
+    .bind(risk as i16)
+    .bind(has_kw)
+    .bind(&like)
+    .fetch_one(&st.pool)
+    .await?;
+
+    let rows = sqlx::query_as::<_, AuditConn>(
+        "SELECT * FROM audit_conns
+         WHERE ($1::bool = false OR risk_level = $2)
+           AND ($3::bool = false OR peer_id ILIKE $4 OR from_peer ILIKE $4 OR from_name ILIKE $4 OR remark ILIKE $4)
+         ORDER BY id DESC LIMIT $5 OFFSET $6",
+    )
+    .bind(has_risk)
+    .bind(risk as i16)
+    .bind(has_kw)
+    .bind(&like)
+    .bind(s)
+    .bind((p - 1) * s)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn audit_conn_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM audit_conns WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn audit_file_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_files").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, AuditFile>("SELECT * FROM audit_files ORDER BY id DESC LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn audit_file_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM audit_files WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn login_log_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM login_logs").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, LoginLog>("SELECT * FROM login_logs ORDER BY id DESC LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn login_log_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM login_logs WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn user_token_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM user_tokens").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, UserToken>("SELECT * FROM user_tokens ORDER BY id DESC LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn user_token_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM user_tokens WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn share_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM share_records").fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, ShareRecord>("SELECT * FROM share_records ORDER BY id DESC LIMIT $1 OFFSET $2")
+        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn share_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM share_records WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok("success"))
+}
+
+async fn config_admin() -> Json<Value> {
+    ok(json!({"title": "ZephDesk API Admin"}))
+}
+
+async fn config_server(State(st): State<AppState>) -> Json<Value> {
+    ok(json!({"id_server": st.cfg.id_server, "relay_server": st.cfg.relay_server, "api_server": st.cfg.api_server, "key": st.cfg.key}))
+}
+
+async fn config_app(State(st): State<AppState>) -> Json<Value> {
+    ok(json!({"web_client": st.cfg.web_client, "register": false}))
+}
+
+async fn cmd_list(State(st): State<AppState>) -> AResult {
+    let rows = sqlx::query_as::<_, DbCmd>("SELECT * FROM server_cmds ORDER BY id")
+        .fetch_all(&st.pool).await?;
+    Ok(ok(json!({"list": rows, "total": rows.len()})))
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct DbCmd {
+    pub id: i64,
+    pub cmd: String,
+    pub alias: String,
+    pub option: String,
+    pub explain: String,
+    pub target: String,
+}
+
+async fn send_cmd(State(st): State<AppState>, Json(f): Json<SendCmdForm>) -> AResult {
+    // 通过 hbbs/hbbr 的 stdio 命令接口不易直达；先记录，返回成功
+    tracing::info!("send cmd: target={} cmd={} option={}", f.target, f.cmd, f.option);
+    // 这里后面可以接 hbbs 的 tcp admin 端口（21115/21117）
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SendCmdForm {
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub cmd: String,
+    #[serde(default)]
+    pub option: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApiTokenCreateForm {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub expires_days: i64, // 0 = 永不过期
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+async fn api_token_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, sz) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM api_tokens")
+        .fetch_one(&st.pool)
+        .await?;
+    let rows = sqlx::query_as::<_, ApiToken>(
+        "SELECT * FROM api_tokens ORDER BY id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(sz)
+    .bind((p - 1) * sz)
+    .fetch_all(&st.pool)
+    .await?;
+    let list: Vec<Value> = rows
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id, "name": t.name, "token_prefix": t.token_prefix,
+                "user_id": t.user_id, "scopes": t.scopes, "expires_at": t.expires_at,
+                "last_used_at": t.last_used_at, "last_used_ip": t.last_used_ip,
+                "enabled": t.enabled, "created_at": t.created_at,
+            })
+        })
+        .collect();
+    Ok(ok(page(list, total, p, sz)))
+}
+
+async fn api_token_create(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<ApiTokenCreateForm>) -> AResult {
+    let uid = current_uid(&st, &headers).await.unwrap_or(0);
+    if f.name.trim().is_empty() {
+        return Err(AppError::bad("NameRequired"));
+    }
+    let (plain, prefix, hash) = crate::token::generate_token();
+    let expires_at = if f.expires_days > 0 {
+        chrono::Utc::now().timestamp() + f.expires_days * 86400
+    } else {
+        0
+    };
+    let scopes = if f.scopes.is_empty() {
+        json!(["admin"]).to_string()
+    } else {
+        json!(f.scopes).to_string()
+    };
+    let row = sqlx::query_as::<_, ApiToken>(
+        "INSERT INTO api_tokens (name, token_prefix, token_hash, scopes, expires_at, enabled, user_id)
+         VALUES ($1,$2,$3,$4,$5,true,$6) RETURNING *",
+    )
+    .bind(&f.name)
+    .bind(&prefix)
+    .bind(&hash)
+    .bind(&scopes)
+    .bind(expires_at)
+    .bind(uid)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!({
+        "id": row.id, "name": row.name, "token_prefix": prefix,
+        "token": plain,                       // 明文只返回这一次
+        "expires_at": row.expires_at,
+        "scopes": row.scopes,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApiTokenIdForm {
+    #[serde(default)]
+    pub id: i64,
+}
+
+async fn api_token_delete(State(st): State<AppState>, Json(f): Json<ApiTokenIdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM api_tokens WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("token not found"));
+    }
+    Ok(ok("success"))
+}
+
+async fn api_token_toggle(State(st): State<AppState>, Json(f): Json<ApiTokenIdForm>) -> AResult {
+    let row = sqlx::query_as::<_, ApiToken>(
+        "UPDATE api_tokens SET enabled = NOT enabled, updated_at = now()
+         WHERE id = $1 RETURNING *",
+    )
+    .bind(f.id)
+    .fetch_optional(&st.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("token not found"))?;
+    Ok(ok(json!({"id": row.id, "enabled": row.enabled})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditRemarkForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub remark: String,
+}
+
+async fn audit_conn_remark(State(st): State<AppState>, Json(f): Json<AuditRemarkForm>) -> AResult {
+    let n = sqlx::query(
+        "UPDATE audit_conns SET remark = $1, updated_at = now() WHERE id = $2",
+    )
+    .bind(&f.remark)
+    .bind(f.id)
+    .execute(&st.pool)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("audit conn not found"));
+    }
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditCloseForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub conn_id: i64,
+    #[serde(default)]
+    pub session_id: String,
+}
+
+/// 断开正在运行的连接：写 close_time + 记录控制台日志 + 通过 cmd 通道下发（当前记录即可）
+async fn audit_conn_close(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<AuditCloseForm>) -> AResult {
+    let now = chrono::Utc::now().timestamp();
+    let row = sqlx::query_as::<_, AuditConn>(
+        "UPDATE audit_conns SET close_time = $1, updated_at = now() WHERE id = $2 RETURNING *",
+    )
+    .bind(now)
+    .bind(f.id)
+    .fetch_optional(&st.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("audit conn not found"))?;
+
+    // 控制台日志
+    let uid = current_uid(&st, &headers).await.unwrap_or(0);
+    let _ = sqlx::query(
+        "INSERT INTO audit_consoles (user_id, action, detail, ip) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(uid)
+    .bind("disconnect")
+    .bind(format!("close conn id={} peer={} session={}", row.id, row.peer_id, row.session_id))
+    .bind(&row.ip)
+    .execute(&st.pool)
+    .await;
+
+    Ok(ok(json!({"id": row.id, "close_time": now})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditConsoleForm {
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub ip: String,
+}
+
+async fn audit_console_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_consoles")
+        .fetch_one(&st.pool)
+        .await?;
+    let rows = sqlx::query_as::<_, AuditConsole>(
+        "SELECT * FROM audit_consoles ORDER BY id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s)
+    .bind((p - 1) * s)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn audit_console_add(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<AuditConsoleForm>) -> AResult {
+    let uid = current_uid(&st, &headers).await.unwrap_or(0);
+    sqlx::query(
+        "INSERT INTO audit_consoles (user_id, action, detail, ip) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(uid)
+    .bind(&f.action)
+    .bind(&f.detail)
+    .bind(&f.ip)
+    .execute(&st.pool)
+    .await?;
+    Ok(ok("success"))
+}
+
+async fn audit_console_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM audit_consoles WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?;
+    Ok(ok("success"))
+}
+
+async fn risk_rule_list(State(st): State<AppState>) -> AResult {
+    let rows = sqlx::query_as::<_, RiskRule>("SELECT * FROM risk_rules ORDER BY id")
+        .fetch_all(&st.pool)
+        .await?;
+    Ok(ok(json!(rows)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RiskRuleForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub rule_type: String,
+    #[serde(default)]
+    pub threshold: i64,
+    #[serde(default)]
+    pub window_sec: i64,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub remark: String,
+}
+
+async fn risk_rule_update(State(st): State<AppState>, Json(f): Json<RiskRuleForm>) -> AResult {
+    if f.rule_type.trim().is_empty() {
+        return Err(AppError::bad("RuleTypeRequired"));
+    }
+    let row = sqlx::query_as::<_, RiskRule>(
+        "INSERT INTO risk_rules (rule_type, threshold, window_sec, enabled, remark)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (rule_type) DO UPDATE SET
+            threshold = EXCLUDED.threshold,
+            window_sec = EXCLUDED.window_sec,
+            enabled = EXCLUDED.enabled,
+            remark = EXCLUDED.remark,
+            updated_at = now()
+         RETURNING *",
+    )
+    .bind(&f.rule_type)
+    .bind(f.threshold)
+    .bind(if f.window_sec <= 0 { 60 } else { f.window_sec })
+    .bind(f.enabled)
+    .bind(&f.remark)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!(row)))
+}
+
+async fn risk_rule_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    sqlx::query("DELETE FROM risk_rules WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?;
+    Ok(ok("success"))
+}
+
+/// 从 Bearer 头拿当前登录用户 id（JWT 或 user_tokens），拿不到返回 None
+async fn current_uid(st: &AppState, headers: &HeaderMap) -> Option<i64> {
+    let token = bearer(headers)?;
+    if let Ok(uid) = crate::routes::verify_jwt(st, &token) {
+        if uid > 0 {
+            return Some(uid);
+        }
+    }
+    let ut = sqlx::query_scalar::<_, i64>(
+        "SELECT user_id FROM user_tokens WHERE token = $1 LIMIT 1",
+    )
+    .bind(&token)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten()?;
+    Some(ut)
+}
+
+async fn peer_permission_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let peer = q.get("peer_id").cloned().unwrap_or_default();
+    let has_peer = !peer.is_empty();
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM peer_permissions WHERE ($1::bool = false OR peer_id = $2)",
+    )
+    .bind(has_peer)
+    .bind(&peer)
+    .fetch_one(&st.pool)
+    .await?;
+    let rows = sqlx::query_as::<_, PeerPermission>(
+        "SELECT * FROM peer_permissions WHERE ($1::bool = false OR peer_id = $2)
+         ORDER BY id DESC LIMIT $3 OFFSET $4",
+    )
+    .bind(has_peer)
+    .bind(&peer)
+    .bind(s)
+    .bind((p - 1) * s)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeerPermissionForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub peer_id: String,
+    #[serde(default)]
+    pub user_id: i64,
+    #[serde(default)]
+    pub group_id: i64,
+    #[serde(default)]
+    pub device_group_id: i64,
+    #[serde(default)]
+    pub permission: i16,
+    #[serde(default)]
+    pub remark: String,
+}
+
+async fn peer_permission_assign(State(st): State<AppState>, Json(f): Json<PeerPermissionForm>) -> AResult {
+    if f.peer_id.trim().is_empty() {
+        return Err(AppError::bad("PeerIdRequired"));
+    }
+    if f.user_id == 0 && f.group_id == 0 && f.device_group_id == 0 {
+        return Err(AppError::bad("TargetRequired"));
+    }
+    let perm = if f.permission < 0 { 0 } else if f.permission > 3 { 3 } else { f.permission };
+    // 依赖唯一索引 uniq_peer_permissions_target 做并发安全的 upsert
+    let row = sqlx::query_as::<_, PeerPermission>(
+        "INSERT INTO peer_permissions (peer_id, user_id, group_id, device_group_id, permission, remark)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (peer_id, user_id, group_id, device_group_id)
+         DO UPDATE SET permission = EXCLUDED.permission, remark = EXCLUDED.remark, updated_at = now()
+         RETURNING *",
+    )
+    .bind(&f.peer_id)
+    .bind(f.user_id)
+    .bind(f.group_id)
+    .bind(f.device_group_id)
+    .bind(perm)
+    .bind(&f.remark)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!(row)))
+}
+
+async fn peer_permission_revoke(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM peer_permissions WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("permission not found"));
+    }
+    Ok(ok("success"))
+}
+
+async fn access_control_rules_get(State(st): State<AppState>) -> AResult {
+    let rows = sqlx::query_as::<_, AccessControlRule>(
+        "SELECT * FROM access_control_rules ORDER BY id",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(json!(rows)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccessRuleForm {
+    #[serde(default)]
+    pub rule_key: String,
+    #[serde(default)]
+    pub rule_value: String,
+}
+
+async fn access_control_rules_set(State(st): State<AppState>, Json(f): Json<AccessRuleForm>) -> AResult {
+    if f.rule_key.trim().is_empty() {
+        return Err(AppError::bad("RuleKeyRequired"));
+    }
+    let row = sqlx::query_as::<_, AccessControlRule>(
+        "INSERT INTO access_control_rules (rule_key, rule_value) VALUES ($1,$2)
+         ON CONFLICT (rule_key) DO UPDATE SET rule_value = EXCLUDED.rule_value, updated_at = now()
+         RETURNING *",
+    )
+    .bind(&f.rule_key)
+    .bind(&f.rule_value)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!(row)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccessCheckForm {
+    #[serde(default)]
+    pub peer_id: String,
+    #[serde(default)]
+    pub user_id: i64,
+}
+
+async fn access_control_check(State(st): State<AppState>, Json(f): Json<AccessCheckForm>) -> AResult {
+    let perm = check_peer_access(&st, &f.peer_id, f.user_id).await;
+    Ok(ok(json!({"peer_id": f.peer_id, "user_id": f.user_id, "permission": perm})))
+}
+
+/// 访问判定：用户级 > 用户组 > 设备组 > 全局默认
+/// 优先级从 3 到 1 依次匹配，命中返回 permission；否则查全局规则
+pub async fn check_peer_access(st: &AppState, peer_id: &str, user_id: i64) -> i16 {
+    // 取用户所在组
+    let group_id: i64 = sqlx::query_scalar("SELECT group_id FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    // 取设备所在设备组
+    let dg_id: i64 = sqlx::query_scalar("SELECT group_id FROM peers WHERE id = $1 LIMIT 1")
+        .bind(peer_id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+
+    // 1) 用户级
+    if let Some(p) = sqlx::query_scalar::<_, i16>(
+        "SELECT permission FROM peer_permissions WHERE peer_id = $1 AND user_id = $2 LIMIT 1",
+    )
+    .bind(peer_id)
+    .bind(user_id)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten()
+    {
+        return p;
+    }
+    // 2) 用户组
+    if group_id > 0 {
+        if let Some(p) = sqlx::query_scalar::<_, i16>(
+            "SELECT permission FROM peer_permissions WHERE peer_id = $1 AND group_id = $2 LIMIT 1",
+        )
+        .bind(peer_id)
+        .bind(group_id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        {
+            return p;
+        }
+    }
+    // 3) 设备组
+    if dg_id > 0 {
+        if let Some(p) = sqlx::query_scalar::<_, i16>(
+            "SELECT permission FROM peer_permissions WHERE peer_id = $1 AND device_group_id = $2 LIMIT 1",
+        )
+        .bind(peer_id)
+        .bind(dg_id)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        {
+            return p;
+        }
+    }
+    // 4) 全局默认：allow_unassigned（未分配设备是否允许访问），默认关闭
+    let allow: Option<String> = sqlx::query_scalar(
+        "SELECT rule_value FROM access_control_rules WHERE rule_key = 'allow_unassigned'",
+    )
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    if allow.as_deref() == Some("true") {
+        2
+    } else {
+        0
+    }
+}
+
+async fn strategy_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM strategies")
+        .fetch_one(&st.pool)
+        .await?;
+    let rows = sqlx::query_as::<_, Strategy>(
+        "SELECT * FROM strategies ORDER BY id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s)
+    .bind((p - 1) * s)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StrategyForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub remark: String,
+}
+
+async fn strategy_create(State(st): State<AppState>, Json(f): Json<StrategyForm>) -> AResult {
+    if f.name.trim().is_empty() {
+        return Err(AppError::bad("NameRequired"));
+    }
+    let content = if f.content.trim().is_empty() { "{}".to_string() } else { f.content };
+    match serde_json::from_str::<serde_json::Value>(&content) {
+        Ok(v) if v.is_object() => {}
+        _ => return Err(AppError::bad("InvalidJson")),
+    }
+    let row = sqlx::query_as::<_, Strategy>(
+        "INSERT INTO strategies (name, content, remark) VALUES ($1,$2,$3) RETURNING *",
+    )
+    .bind(&f.name)
+    .bind(&content)
+    .bind(&f.remark)
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(ok(json!(row)))
+}
+
+async fn strategy_update(State(st): State<AppState>, Json(f): Json<StrategyForm>) -> AResult {
+    if f.id <= 0 {
+        return Err(AppError::bad("IdRequired"));
+    }
+    if f.name.trim().is_empty() {
+        return Err(AppError::bad("NameRequired"));
+    }
+    let content = if f.content.trim().is_empty() { "{}".to_string() } else { f.content };
+    match serde_json::from_str::<serde_json::Value>(&content) {
+        Ok(v) if v.is_object() => {}
+        _ => return Err(AppError::bad("InvalidJson")),
+    }
+    let row = sqlx::query_as::<_, Strategy>(
+        "UPDATE strategies SET name=$1, content=$2, remark=$3, updated_at=now() WHERE id=$4 RETURNING *",
+    )
+    .bind(&f.name)
+    .bind(&content)
+    .bind(&f.remark)
+    .bind(f.id)
+    .fetch_optional(&st.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("strategy not found"))?;
+    Ok(ok(json!(row)))
+}
+
+async fn strategy_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM strategies WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("strategy not found"));
+    }
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BindForm {
+    #[serde(default)]
+    pub strategy_id: i64,
+    #[serde(default)]
+    pub peer_id: String,
+    #[serde(default)]
+    pub user_id: i64,
+    #[serde(default)]
+    pub device_group_id: i64,
+}
+
+async fn strategy_bind(State(st): State<AppState>, Json(f): Json<BindForm>) -> AResult {
+    if f.strategy_id <= 0 {
+        return Err(AppError::bad("StrategyIdRequired"));
+    }
+    if f.peer_id.trim().is_empty() && f.user_id == 0 && f.device_group_id == 0 {
+        return Err(AppError::bad("TargetRequired"));
+    }
+    // '*' 是全局默认层（安全设置同步）的保留值，普通绑定不得占用
+    if f.peer_id.trim() == "*" {
+        return Err(AppError::bad("ReservedTarget"));
+    }
+    // 去重：同一 strategy + 同一 target 只保留一行（存在则更新 strategy_id）
+    let existing = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM strategy_bindings
+         WHERE strategy_id = $1 AND peer_id = $2 AND user_id = $3 AND device_group_id = $4 LIMIT 1",
+    )
+    .bind(f.strategy_id)
+    .bind(&f.peer_id)
+    .bind(f.user_id)
+    .bind(f.device_group_id)
+    .fetch_optional(&st.pool)
+    .await?;
+    let row = if let Some(eid) = existing {
+        sqlx::query_as::<_, StrategyBinding>(
+            "UPDATE strategy_bindings SET updated_at = now() WHERE id = $1 RETURNING *",
+        )
+        .bind(eid)
+        .fetch_one(&st.pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, StrategyBinding>(
+            "INSERT INTO strategy_bindings (strategy_id, peer_id, user_id, device_group_id)
+             VALUES ($1,$2,$3,$4) RETURNING *",
+        )
+        .bind(f.strategy_id)
+        .bind(&f.peer_id)
+        .bind(f.user_id)
+        .bind(f.device_group_id)
+        .fetch_one(&st.pool)
+        .await?
+    };
+    Ok(ok(json!(row)))
+}
+
+async fn strategy_unbind(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM strategy_bindings WHERE id = $1")
+        .bind(f.id)
+        .execute(&st.pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("binding not found"));
+    }
+    Ok(ok("success"))
+}
+
+async fn strategy_bindings(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let sid: i64 = q.get("strategy_id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let rows = sqlx::query_as::<_, StrategyBinding>(
+        "SELECT * FROM strategy_bindings WHERE ($1 = 0 OR strategy_id = $1) ORDER BY id DESC",
+    )
+    .bind(sid)
+    .fetch_all(&st.pool)
+    .await?;
+    Ok(ok(json!(rows)))
+}
+
+/// 安全设置同步：读当前全局安全策略（Security 模板策略的 content）
+async fn security_current(State(st): State<AppState>) -> AResult {
+    // 找 name='Security' 的策略
+    let row = sqlx::query_as::<_, Strategy>(
+        "SELECT * FROM strategies WHERE name = 'Security' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some(r) => Ok(ok(json!({
+            "strategy_id": r.id,
+            "content": r.content,
+            "updated_at": r.updated_at,
+        }))),
+        None => Ok(ok(json!({"strategy_id": 0, "content": "{}", "updated_at": null}))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SecurityForm {
+    #[serde(default)]
+    pub content: String,
+}
+
+/// 保存安全策略：写 Security 策略 + 绑定到全局（peer_id='*'）
+async fn security_save(State(st): State<AppState>, Json(f): Json<SecurityForm>) -> AResult {
+    let content = if f.content.trim().is_empty() { "{}".to_string() } else { f.content };
+    // 校验：必须是合法 JSON 对象（否则写入后客户端解析不到，安全项静默失效）
+    match serde_json::from_str::<serde_json::Value>(&content) {
+        Ok(v) if v.is_object() => {}
+        _ => return Err(AppError::bad("InvalidJson")),
+    }
+    // 找或建 Security 策略
+    let existing = sqlx::query_as::<_, Strategy>(
+        "SELECT * FROM strategies WHERE name = 'Security' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    let sid: i64 = if let Some(r) = existing {
+        sqlx::query("UPDATE strategies SET content = $1, updated_at = now() WHERE id = $2")
+            .bind(&content)
+            .bind(r.id)
+            .execute(&st.pool)
+            .await?;
+        // 清理重复的 Security 策略（保留 id 最小的）
+        let _ = sqlx::query(
+            "DELETE FROM strategies WHERE name = 'Security' AND id <> $1",
+        )
+        .bind(r.id)
+        .execute(&st.pool)
+        .await;
+        r.id
+    } else {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO strategies (name, content, remark) VALUES ('Security', $1, '安全设置同步') RETURNING id",
+        )
+        .bind(&content)
+        .fetch_one(&st.pool)
+        .await?;
+        id
+    };
+    // 全局绑定（peer_id='*'）存在则复用，否则插入
+    let bid: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM strategy_bindings WHERE peer_id = '*' LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match bid {
+        Some(id) => {
+            sqlx::query("UPDATE strategy_bindings SET strategy_id = $1, updated_at = now() WHERE id = $2")
+                .bind(sid)
+                .bind(id)
+                .execute(&st.pool)
+                .await?;
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO strategy_bindings (strategy_id, peer_id, user_id, device_group_id)
+                 VALUES ($1, '*', 0, 0)",
+            )
+            .bind(sid)
+            .execute(&st.pool)
+            .await?;
+        }
+    }
+    Ok(ok(json!({"strategy_id": sid, "content": content})))
+}
+
+async fn ab_collection_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM address_book_collections")
+        .fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, AddressBookCollection>(
+        "SELECT * FROM address_book_collections ORDER BY id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s).bind((p - 1) * s)
+    .fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AbCollectionForm {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub user_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub is_shared: bool,
+}
+
+async fn ab_collection_create(State(st): State<AppState>, Json(f): Json<AbCollectionForm>) -> AResult {
+    if f.name.trim().is_empty() {
+        return Err(AppError::bad("NameRequired"));
+    }
+    let row = sqlx::query_as::<_, AddressBookCollection>(
+        "INSERT INTO address_book_collections (user_id, name, is_shared) VALUES ($1,$2,$3) RETURNING *",
+    )
+    .bind(f.user_id).bind(&f.name).bind(f.is_shared)
+    .fetch_one(&st.pool).await?;
+    Ok(ok(json!(row)))
+}
+
+async fn ab_collection_update(State(st): State<AppState>, Json(f): Json<AbCollectionForm>) -> AResult {
+    if f.id <= 0 {
+        return Err(AppError::bad("IdRequired"));
+    }
+    let row = sqlx::query_as::<_, AddressBookCollection>(
+        "UPDATE address_book_collections SET name = $1, is_shared = $2, updated_at = now() WHERE id = $3 RETURNING *",
+    )
+    .bind(&f.name).bind(f.is_shared).bind(f.id)
+    .fetch_optional(&st.pool).await?
+    .ok_or_else(|| AppError::not_found("collection not found"))?;
+    Ok(ok(json!(row)))
+}
+
+async fn ab_collection_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM address_book_collections WHERE id = $1")
+        .bind(f.id).execute(&st.pool).await?.rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("collection not found"));
+    }
+    Ok(ok("success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AbShareForm {
+    #[serde(default)]
+    pub collection_id: i64,
+    #[serde(default)]
+    pub rule: i32,
+    #[serde(default)]
+    pub rule_type: i32,
+    #[serde(default)]
+    pub to_id: i64,
+    #[serde(default)]
+    pub user_id: i64,
+}
+
+async fn ab_collection_share(State(st): State<AppState>, Json(f): Json<AbShareForm>) -> AResult {
+    if f.collection_id <= 0 {
+        return Err(AppError::bad("CollectionIdRequired"));
+    }
+    // 去重：同一 collection + type + to_id 已存在则更新 rule
+    let existing = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM address_book_collection_rules
+         WHERE collection_id = $1 AND type = $2 AND to_id = $3 LIMIT 1",
+    )
+    .bind(f.collection_id)
+    .bind(f.rule_type)
+    .bind(f.to_id)
+    .fetch_optional(&st.pool)
+    .await?;
+    let row = if let Some(eid) = existing {
+        sqlx::query_as::<_, AddressBookCollectionRule>(
+            "UPDATE address_book_collection_rules SET rule = $1, updated_at = now() WHERE id = $2 RETURNING *",
+        )
+        .bind(f.rule)
+        .bind(eid)
+        .fetch_one(&st.pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, AddressBookCollectionRule>(
+            "INSERT INTO address_book_collection_rules (collection_id, rule, type, to_id, user_id)
+             VALUES ($1,$2,$3,$4,$5) RETURNING *",
+        )
+        .bind(f.collection_id).bind(f.rule).bind(f.rule_type).bind(f.to_id).bind(f.user_id)
+        .fetch_one(&st.pool)
+        .await?
+    };
+    Ok(ok(json!(row)))
+}
+
+async fn ab_collection_unshare(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("DELETE FROM address_book_collection_rules WHERE id = $1")
+        .bind(f.id).execute(&st.pool).await?.rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("rule not found"));
+    }
+    Ok(ok("success"))
+}
+
+async fn ab_collection_rules(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let cid: i64 = q.get("collection_id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let rows = sqlx::query_as::<_, AddressBookCollectionRule>(
+        "SELECT * FROM address_book_collection_rules WHERE ($1 = 0 OR collection_id = $1) ORDER BY id DESC",
+    )
+    .bind(cid).fetch_all(&st.pool).await?;
+    Ok(ok(json!(rows)))
+}
+
+async fn ab_trash_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM address_books WHERE deleted_at IS NOT NULL")
+        .fetch_one(&st.pool).await?;
+    let rows = sqlx::query_as::<_, AddressBook>(
+        "SELECT * FROM address_books WHERE deleted_at IS NOT NULL ORDER BY row_id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    Ok(ok(page(rows, total, p, s)))
+}
+
+async fn ab_restore(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
+    let n = sqlx::query("UPDATE address_books SET deleted_at = NULL, updated_at = now() WHERE row_id = $1")
+        .bind(f.id).execute(&st.pool).await?.rows_affected();
+    if n == 0 {
+        return Err(AppError::not_found("address book entry not found"));
+    }
+    Ok(ok("success"))
+}
+
+// ==================== 2FA (P4-1) ====================
+
+async fn twofa_status(State(st): State<AppState>, headers: HeaderMap) -> AResult {
+    let u = require(&st, &headers).await?;
+    let row = sqlx::query_as::<_, (i64, String, bool)>(
+        "SELECT user_id, secret, enabled FROM user_2fa WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some((_, _secret, enabled)) => Ok(ok(json!({"enabled": enabled}))),
+        None => Ok(ok(json!({"enabled": false}))),
+    }
+}
+
+async fn twofa_setup(State(st): State<AppState>, headers: HeaderMap, body: Option<Json<Value>>) -> AResult {
+    let u = require(&st, &headers).await?;
+    // 已启用 2FA 的用户要重设，必须先提供当前 TOTP 码（防止拿 token 直接关掉 2FA）
+    let cur = sqlx::query_as::<_, (String, bool)>(
+        "SELECT secret, enabled FROM user_2fa WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some((old_secret, true)) = cur {
+        let code = body
+            .as_ref()
+            .and_then(|Json(v)| v.get("code"))
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
+        if !crate::totp::verify(&old_secret, code) {
+            return Err(AppError::bad("NeedCurrentOtp"));
+        }
+    }
+    let secret = crate::totp::new_secret();
+    sqlx::query(
+        "INSERT INTO user_2fa (user_id, secret, enabled) VALUES ($1,$2,false)
+         ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, enabled = false, updated_at = now()",
+    )
+    .bind(u.id)
+    .bind(&secret)
+    .execute(&st.pool)
+    .await?;
+    let otpauth = format!(
+        "otpauth://totp/RustDesk:{}?secret={}&issuer=RustDesk",
+        u.username, secret
+    );
+    Ok(ok(json!({"secret": secret, "otpauth": otpauth})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TwoFaEnableForm {
+    #[serde(default)]
+    pub code: String,
+}
+
+async fn twofa_enable(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<TwoFaEnableForm>) -> AResult {
+    let u = require(&st, &headers).await?;
+    let secret: Option<String> = sqlx::query_scalar(
+        "SELECT secret FROM user_2fa WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    let secret = secret.ok_or_else(|| AppError::bad("NotSetup"))?;
+    if !crate::totp::verify(&secret, &f.code) {
+        return Err(AppError::bad("InvalidCode"));
+    }
+    sqlx::query("UPDATE user_2fa SET enabled = true, updated_at = now() WHERE user_id = $1")
+        .bind(u.id)
+        .execute(&st.pool)
+        .await?;
+    // 生成 6 个备用码（明文只返回一次；库里存 sha256）
+    let mut plain_codes = Vec::new();
+    for _ in 0..6 {
+        let c = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+        plain_codes.push(c);
+    }
+    let _ = sqlx::query("DELETE FROM user_backup_codes WHERE user_id = $1")
+        .bind(u.id)
+        .execute(&st.pool)
+        .await;
+    for c in &plain_codes {
+        let hash = crate::token::hash_token(c);
+        sqlx::query("INSERT INTO user_backup_codes (user_id, code_hash) VALUES ($1,$2)")
+            .bind(u.id)
+            .bind(&hash)
+            .execute(&st.pool)
+            .await?;
+    }
+    Ok(ok(json!({"enabled": true, "backup_codes": plain_codes})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TwoFaDisableForm {
+    #[serde(default)]
+    pub code: String,
+}
+
+async fn twofa_disable(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<TwoFaDisableForm>) -> AResult {
+    let u = require(&st, &headers).await?;
+    let row = sqlx::query_as::<_, (String, bool)>(
+        "SELECT secret, enabled FROM user_2fa WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_optional(&st.pool)
+    .await?;
+    let (secret, enabled) = row.ok_or_else(|| AppError::not_found("2fa not set"))?;
+    if enabled && !crate::totp::verify(&secret, &f.code) {
+        return Err(AppError::bad("InvalidCode"));
+    }
+    sqlx::query("UPDATE user_2fa SET enabled = false, updated_at = now() WHERE user_id = $1")
+        .bind(u.id)
+        .execute(&st.pool)
+        .await?;
+    let _ = sqlx::query("DELETE FROM user_backup_codes WHERE user_id = $1")
+        .bind(u.id)
+        .execute(&st.pool)
+        .await;
+    Ok(ok(json!({"enabled": false})))
+}
+
+// ==================== SMTP (P4-2) ====================
+
+async fn smtp_current(State(st): State<AppState>) -> AResult {
+    let row = sqlx::query_as::<_, (String, i32, String, String, String, bool)>(
+        "SELECT host, port, username, password, from_addr, tls FROM smtp_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some((host, port, username, password, from_addr, tls)) => Ok(ok(json!({
+            "host": host, "port": port, "username": username,
+            "password_set": !password.is_empty(),
+            "from_addr": from_addr, "tls": tls,
+        }))),
+        None => Ok(ok(json!({
+            "host": "", "port": 587, "username": "", "password_set": false,
+            "from_addr": "", "tls": true,
+        }))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SmtpForm {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: i32,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub from_addr: String,
+    #[serde(default = "default_true")]
+    pub tls: bool,
+}
+
+fn default_true() -> bool { true }
+
+async fn smtp_save(State(st): State<AppState>, Json(f): Json<SmtpForm>) -> AResult {
+    if f.host.trim().is_empty() {
+        return Err(AppError::bad("HostRequired"));
+    }
+    if f.from_addr.trim().is_empty() {
+        return Err(AppError::bad("FromRequired"));
+    }
+    let port = if f.port <= 0 { 587 } else { f.port };
+    if port > 65535 {
+        return Err(AppError::bad("PortInvalid"));
+    }
+    let existing = sqlx::query_scalar::<_, i64>("SELECT id FROM smtp_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool)
+        .await?;
+    if let Some(eid) = existing {
+        // 密码留空表示不修改
+        let pwd = if f.password.is_empty() {
+            sqlx::query_scalar::<_, String>("SELECT password FROM smtp_config WHERE id = $1")
+                .bind(eid).fetch_one(&st.pool).await?
+        } else {
+            f.password.clone()
+        };
+        sqlx::query(
+            "UPDATE smtp_config SET host=$1, port=$2, username=$3, password=$4, from_addr=$5, tls=$6, updated_at=now() WHERE id=$7",
+        )
+        .bind(&f.host).bind(port).bind(&f.username).bind(&pwd).bind(&f.from_addr).bind(f.tls).bind(eid)
+        .execute(&st.pool).await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO smtp_config (host, port, username, password, from_addr, tls) VALUES ($1,$2,$3,$4,$5,$6)",
+        )
+        .bind(&f.host).bind(port).bind(&f.username).bind(&f.password).bind(&f.from_addr).bind(f.tls)
+        .execute(&st.pool).await?;
+    }
+    Ok(ok(json!({"saved": true})))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SmtpTestForm {
+    #[serde(default)]
+    pub to: String,
+}
+
+async fn smtp_test(State(st): State<AppState>, Json(f): Json<SmtpTestForm>) -> AResult {
+    if f.to.trim().is_empty() {
+        return Err(AppError::bad("ToRequired"));
+    }
+    let row = sqlx::query_as::<_, (String, i32, String, String, String, bool)>(
+        "SELECT host, port, username, password, from_addr, tls FROM smtp_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    let (host, port, username, password, from_addr, tls) =
+        row.ok_or_else(|| AppError::bad("SmtpNotConfigured"))?;
+    match crate::smtp::send_mail(&host, port, &username, &password, &from_addr, tls, &f.to, "ZephDesk 测试邮件", "这是一封来自 ZephDesk 控制台的测试邮件。").await {
+        Ok(_) => Ok(ok(json!({"sent": true}))),
+        Err(e) => Err(AppError::bad(format!("SendFailed: {e}"))),
+    }
+}
+
+// ================= P4-3 OIDC 配置 =================
+
+#[derive(Debug, Deserialize)]
+pub struct OidcForm {
+    #[serde(default)]
+    pub issuer: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default)]
+    pub redirect_uri: String,
+    #[serde(default)]
+    pub scopes: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_create: bool,
+    #[serde(default)]
+    pub default_group: String,
+}
+
+async fn oidc_current(State(st): State<AppState>) -> AResult {
+    let row = sqlx::query_as::<_, (String, String, String, String, String, bool, bool, String)>(
+        "SELECT issuer, client_id, client_secret, redirect_uri, scopes, enabled, auto_create, default_group FROM oidc_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some((issuer, client_id, client_secret, redirect_uri, scopes, enabled, auto_create, default_group)) => Ok(ok(json!({
+            "issuer": issuer,
+            "client_id": client_id,
+            "client_secret_set": !client_secret.is_empty(),
+            "redirect_uri": redirect_uri,
+            "scopes": scopes,
+            "enabled": enabled,
+            "auto_create": auto_create,
+            "default_group": default_group,
+        }))),
+        None => Ok(ok(json!({
+            "issuer": "", "client_id": "", "client_secret_set": false,
+            "redirect_uri": "", "scopes": "openid email profile",
+            "enabled": false, "auto_create": true, "default_group": "",
+        }))),
+    }
+}
+
+async fn oidc_save(State(st): State<AppState>, Json(f): Json<OidcForm>) -> AResult {
+    if f.issuer.trim().is_empty() {
+        return Err(AppError::bad("IssuerRequired"));
+    }
+    if f.client_id.trim().is_empty() {
+        return Err(AppError::bad("ClientIdRequired"));
+    }
+    if f.redirect_uri.trim().is_empty() {
+        return Err(AppError::bad("RedirectUriRequired"));
+    }
+    let scopes = if f.scopes.trim().is_empty() { "openid email profile".to_string() } else { f.scopes.clone() };
+    let existing = sqlx::query_scalar::<_, i64>("SELECT id FROM oidc_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool)
+        .await?;
+    if let Some(eid) = existing {
+        // client_secret 留空表示不修改
+        let secret = if f.client_secret.is_empty() {
+            sqlx::query_scalar::<_, String>("SELECT client_secret FROM oidc_config WHERE id = $1")
+                .bind(eid).fetch_one(&st.pool).await?
+        } else {
+            f.client_secret.clone()
+        };
+        sqlx::query(
+            "UPDATE oidc_config SET issuer=$1, client_id=$2, client_secret=$3, redirect_uri=$4, scopes=$5, enabled=$6, auto_create=$7, default_group=$8, updated_at=now() WHERE id=$9",
+        )
+        .bind(&f.issuer).bind(&f.client_id).bind(&secret).bind(&f.redirect_uri).bind(&scopes)
+        .bind(f.enabled).bind(f.auto_create).bind(&f.default_group).bind(eid)
+        .execute(&st.pool).await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO oidc_config (issuer, client_id, client_secret, redirect_uri, scopes, enabled, auto_create, default_group) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        )
+        .bind(&f.issuer).bind(&f.client_id).bind(&f.client_secret).bind(&f.redirect_uri).bind(&scopes)
+        .bind(f.enabled).bind(f.auto_create).bind(&f.default_group)
+        .execute(&st.pool).await?;
+    }
+    Ok(ok(json!({"saved": true})))
+}
+
+// ================= P4-4 LDAP 配置 =================
+
+#[derive(Debug, Deserialize)]
+pub struct LdapForm {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: i32,
+    #[serde(default)]
+    pub base_dn: String,
+    #[serde(default)]
+    pub bind_dn: String,
+    #[serde(default)]
+    pub bind_password: String,
+    #[serde(default)]
+    pub user_filter: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub tls: bool,
+}
+
+async fn ldap_current(State(st): State<AppState>) -> AResult {
+    let row = sqlx::query_as::<_, (String, i32, String, String, String, String, bool, bool)>(
+        "SELECT host, port, base_dn, bind_dn, bind_password, user_filter, enabled, tls FROM ldap_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some((host, port, base_dn, bind_dn, bind_password, user_filter, enabled, tls)) => Ok(ok(json!({
+            "host": host, "port": port, "base_dn": base_dn, "bind_dn": bind_dn,
+            "bind_password_set": !bind_password.is_empty(),
+            "user_filter": user_filter, "enabled": enabled, "tls": tls,
+        }))),
+        None => Ok(ok(json!({
+            "host": "", "port": 389, "base_dn": "", "bind_dn": "",
+            "bind_password_set": false, "user_filter": "(uid={username})",
+            "enabled": false, "tls": false,
+        }))),
+    }
+}
+
+async fn ldap_save(State(st): State<AppState>, Json(f): Json<LdapForm>) -> AResult {
+    if f.host.trim().is_empty() {
+        return Err(AppError::bad("HostRequired"));
+    }
+    if f.base_dn.trim().is_empty() {
+        return Err(AppError::bad("BaseDnRequired"));
+    }
+    let port = if f.port <= 0 { 389 } else { f.port };
+    if port > 65535 {
+        return Err(AppError::bad("PortInvalid"));
+    }
+    let filter = if f.user_filter.trim().is_empty() { "(uid={username})".to_string() } else { f.user_filter.clone() };
+    if !filter.contains("{username}") {
+        return Err(AppError::bad("UserFilterInvalid"));
+    }
+    let existing = sqlx::query_scalar::<_, i64>("SELECT id FROM ldap_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool)
+        .await?;
+    if let Some(eid) = existing {
+        // bind_password 留空表示不修改
+        let pwd = if f.bind_password.is_empty() {
+            sqlx::query_scalar::<_, String>("SELECT bind_password FROM ldap_config WHERE id = $1")
+                .bind(eid).fetch_one(&st.pool).await?
+        } else {
+            f.bind_password.clone()
+        };
+        sqlx::query(
+            "UPDATE ldap_config SET host=$1, port=$2, base_dn=$3, bind_dn=$4, bind_password=$5, user_filter=$6, enabled=$7, tls=$8, updated_at=now() WHERE id=$9",
+        )
+        .bind(&f.host).bind(port).bind(&f.base_dn).bind(&f.bind_dn).bind(&pwd)
+        .bind(&filter).bind(f.enabled).bind(f.tls).bind(eid)
+        .execute(&st.pool).await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO ldap_config (host, port, base_dn, bind_dn, bind_password, user_filter, enabled, tls) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        )
+        .bind(&f.host).bind(port).bind(&f.base_dn).bind(&f.bind_dn).bind(&f.bind_password)
+        .bind(&filter).bind(f.enabled).bind(f.tls)
+        .execute(&st.pool).await?;
+    }
+    Ok(ok(json!({"saved": true})))
+}
+
+async fn require(st: &AppState, headers: &HeaderMap) -> Result<User, AppError> {
+    // 注：handler 只能拿到 HeaderMap，拿不到请求扩展；
+    // 因此这里也用同样的 token 解析（JWT → user_tokens → API Token）
+
+    let token = bearer(headers).ok_or_else(|| AppError::unauthorized("Please login first"))?;
+    let uid = crate::routes::verify_jwt(st, &token).ok();
+    if let Some(uid) = uid {
+        if uid > 0 {
+            let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+                .bind(uid)
+                .fetch_optional(&st.pool)
+                .await?;
+            if let Some(u) = u {
+                if u.status != 1 {
+                    return Err(AppError::forbidden("UserDisabled"));
+                }
+                return Ok(u);
+            }
+        }
+    }
+    // 退回 user_tokens 表查
+    let ut = sqlx::query_as::<_, UserToken>("SELECT * FROM user_tokens WHERE token = $1 LIMIT 1")
+        .bind(&token)
+        .fetch_optional(&st.pool)
+        .await?;
+    if let Some(ut) = ut {
+        let u = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+            .bind(ut.user_id)
+            .fetch_optional(&st.pool)
+            .await?;
+        if let Some(u) = u {
+            if u.status != 1 {
+                return Err(AppError::forbidden("UserDisabled"));
+            }
+            return Ok(u);
+        }
+    }
+    // 最后按 API Token 兜底
+    if let Some(uid) = api_token_user(st, &token).await {
+        if let Some(u) = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_optional(&st.pool)
+            .await?
+        {
+            if u.status != 1 {
+                return Err(AppError::forbidden("UserDisabled"));
+            }
+            return Ok(u);
+        }
+    }
+    Err(AppError::unauthorized("Please login first"))
+}
+
+
+/// admin 鉴权中间件：校验 Authorization Bearer token（JWT 或 user_tokens 表）
+async fn auth_middleware(
+    State(st): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let headers = req.headers();
+    let token = crate::routes::bearer(headers);
+    let mut ok = false;
+    let mut api_user_id: Option<i64> = None;
+    if let Some(t) = token {
+        // a) 先按管理端 JWT 校验（必须仍在 user_tokens 表里 → 登出即失效）
+        let ut = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM user_tokens WHERE token = $1",
+        )
+        .bind(&t)
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or(0);
+        if ut > 0 && matches!(crate::routes::verify_jwt(&st, &t).ok(), Some(id) if id > 0) {
+            ok = true;
+        }
+        // b) 再按 API Token 校验（SHA-256 查表，enabled 且未过期）
+        if !ok {
+            if let Some(uid) = api_token_user(&st, &t).await {
+                ok = true;
+                api_user_id = Some(uid);
+            }
+        }
+    }
+    if ok {
+        // 命中 API Token 时把 user_id 写进请求扩展，供 require() 复用
+        let mut req = req;
+        if let Some(uid) = api_user_id {
+            req.extensions_mut().insert(ApiTokenUser(uid));
+        }
+
+        // 管理员校验：取 token 对应 user，要求 is_admin 且 status==1
+        let token_opt = crate::routes::bearer(req.headers());
+        let uid_opt = match token_opt {
+            Some(t) => {
+                if let Some(u) = api_user_id {
+                    Some(u)
+                } else {
+                    crate::routes::verify_jwt(&st, &t).ok().filter(|x| *x > 0)
+                }
+            }
+            None => None,
+        };
+        let admin_ok = match uid_opt {
+            Some(uid) => {
+                let row = sqlx::query_as::<_, User>(
+                    "SELECT * FROM users WHERE id = $1 LIMIT 1",
+                )
+                .bind(uid)
+                .fetch_optional(&st.pool)
+                .await
+                .ok()
+                .flatten();
+                match row {
+                    Some(u) if u.status == 1 => {
+                        // 管理员：is_admin=true 或角色权限位里有任意 admin 类权限
+                        if u.is_admin || crate::perm::is_super(&st, &u).await {
+                            true
+                        } else {
+                            let p = crate::perm::perms_of(&st, &u).await;
+                            // 有任意管理能力才算 admin 端用户
+                            ["devices.view","users.view","users.create","users.edit","users.delete",
+                             "groups.manage","device_groups.manage","settings.manage","logs.view",
+                             "companies.manage","departments.manage","locations.manage","roles.manage"]
+                                .iter()
+                                .any(|k| p.get(*k).and_then(|v| v.as_bool()).unwrap_or(false))
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            None => false,
+        };
+        if !admin_ok {
+            use axum::response::IntoResponse;
+            return AppError::forbidden("AdminOnly").into_response();
+        }
+
+        // 细粒度权限位检查：按请求路径匹配所需权限（super_admin 直接跳过）
+        if let Some(uid) = uid_opt {
+            if let Ok(Some(u)) = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 LIMIT 1")
+                .bind(uid).fetch_optional(&st.pool).await
+            {
+                if !crate::perm::is_super(&st, &u).await {
+                    let path = req.uri().path();
+                    if let Some(perm) = needed_perm_for_path(path) {
+                        if !crate::perm::has_perm(&st, &u, perm).await {
+                            use axum::response::IntoResponse;
+                            return AppError::forbidden(format!("MissingPermission:{perm}")).into_response();
+                        }
+                    }
+                }
+            }
+        }
+        next.run(req).await
+    } else {
+        use axum::response::IntoResponse;
+        AppError::unauthorized("Please login first").into_response()
+    }
+}
+
+/// 带 API Token 命中的 user_id（插入请求扩展）
+#[derive(Clone, Copy)]
+pub struct ApiTokenUser(pub i64);
+
+/// 校验 API Token：SHA-256 查表 → enabled 且未过期 → 返回 user_id
+/// 同时更新 last_used_at / last_used_ip（失败不影响主流程）
+pub async fn api_token_user(st: &AppState, plain: &str) -> Option<i64> {
+    let hash = crate::token::hash_token(plain);
+    let row = sqlx::query_as::<_, ApiToken>(
+        "SELECT * FROM api_tokens WHERE token_hash = $1 LIMIT 1",
+    )
+    .bind(&hash)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten()?;
+    if !row.enabled {
+        return None;
+    }
+    let now = chrono::Utc::now().timestamp();
+    if row.expires_at > 0 && row.expires_at < now {
+        return None;
+    }
+    // 异步更新 last_used（忽略错误）
+    let pool = st.pool.clone();
+    let id = row.id;
+    let _ = tokio::spawn(async move {
+        let _ = sqlx::query(
+            "UPDATE api_tokens SET last_used_at = $1 WHERE id = $2",
+        )
+        .bind(now)
+        .bind(id)
+        .execute(&pool)
+        .await;
+    });
+    Some(row.user_id)
+}
+
+/// LDAP 登录兜底：配置启用时，按 LDAP 校验口令。
+/// 校验通过后：若本地存在同名用户则返回之（需本地已建账号），否则按需自动创建。
+async fn ldap_login_fallback(st: &AppState, username: &str, password: &str) -> Option<User> {
+    let cfg = sqlx::query_as::<_, (String, i32, String, String, String, String, bool, bool)>(
+        "SELECT host, port, base_dn, bind_dn, bind_password, user_filter, enabled, tls FROM ldap_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    let (host, port, base_dn, bind_dn, bind_password, user_filter, enabled, tls) = cfg?;
+    if !enabled {
+        return None;
+    }
+    // 先做 TCP 探测（2 秒超时），避免 LDAP 主机不可达时 login 长挂
+    if tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tokio::net::TcpStream::connect(format!("{host}:{port}")),
+    )
+    .await
+    .map(|r| r.is_err())
+    .unwrap_or(true)
+    {
+        tracing::warn!("ldap host {host}:{port} unreachable, skip ldap fallback");
+        return None;
+    }
+    let settings = crate::ldap::LdapSettings {
+        host, port, base_dn, bind_dn, bind_password, user_filter, tls,
+    };
+    let uname = username.to_string();
+    let pwd = password.to_string();
+    let verify_res = tokio::task::spawn_blocking(move || {
+        crate::ldap::verify(&settings, &uname, &pwd)
+    })
+    .await
+    .ok()?;
+    let label = verify_res.ok()?;
+    // 找本地用户
+    let existing = sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = $1 LIMIT 1")
+        .bind(username)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten();
+    if let Some(u) = existing {
+        return if u.status == 1 { Some(u) } else { None };
+    }
+    // 本地没有 → 自动创建（随机密码占位，LDAP 用户后续走 LDAP 登录）
+    let pwd_placeholder = uuid::Uuid::new_v4().to_string();
+    let r = sqlx::query_as::<_, User>(
+        "INSERT INTO users (username, password, nickname, is_admin, status) VALUES ($1,$2,$3,false,1) RETURNING *",
+    )
+    .bind(username)
+    .bind(&pwd_placeholder)
+    .bind(&label)
+    .fetch_one(&st.pool)
+    .await
+    .ok()?;
+    Some(r)
+}
+
+
+/// 按请求路径（/api/admin/ 之后的部分）→ 所需权限位。
+/// 返回 None 表示「没有更细粒度要求」或「属于自助/公开能力」。
+fn needed_perm_for_path(path: &str) -> Option<&'static str> {
+    // 去掉 /api/admin 前缀
+    let p = path.trim_start_matches("/api/admin").trim_start_matches('/');
+    // 自助接口不需要权限位（登录即可）
+    if p.starts_with("user/current") || p.starts_with("user/changeCurPwd") { return None; }
+    if p.starts_with("2fa/") { return None; }
+    if p.starts_with("api_token/") { return Some(crate::perm::APIKEY_MANAGE); }
+
+    if p.starts_with("user/list") || p.starts_with("user/detail") { return Some(crate::perm::USERS_VIEW); }
+    if p.starts_with("user/create") { return Some(crate::perm::USERS_CREATE); }
+    if p.starts_with("user/update") || p.starts_with("user/changePwd") { return Some(crate::perm::USERS_EDIT); }
+    if p.starts_with("user/delete") { return Some(crate::perm::USERS_DELETE); }
+
+    if p.starts_with("group/list") || p.starts_with("group/detail") { return Some(crate::perm::GROUPS_VIEW); }
+    if p.starts_with("group/") { return Some(crate::perm::GROUPS_MANAGE); }
+    if p.starts_with("device_group/list") || p.starts_with("device_group/detail") { return Some(crate::perm::DEVICE_GROUPS_VIEW); }
+    if p.starts_with("device_group/") { return Some(crate::perm::DEVICE_GROUPS_MANAGE); }
+
+    if p.starts_with("peer/list") || p.starts_with("peer/detail") || p.starts_with("peer/simpleData") { return Some(crate::perm::DEVICES_VIEW); }
+    if p.starts_with("peer/create") { return Some(crate::perm::DEVICES_CREATE); }
+    if p.starts_with("peer/update") { return Some(crate::perm::DEVICES_EDIT); }
+    if p.starts_with("peer/delete") || p.starts_with("peer/batchDelete") { return Some(crate::perm::DEVICES_DELETE); }
+
+    // 审计/日志
+    if p.starts_with("audit_") || p.starts_with("login_log/") || p.starts_with("user_token/")
+        || p.starts_with("audit_conn/") || p.starts_with("audit_file/") || p.starts_with("audit_console/")
+        || p.starts_with("share_record/") || p.starts_with("risk_rule/") || p.starts_with("access_control/")
+    {
+        return Some(crate::perm::LOGS_VIEW);
+    }
+    // 设置类（SMTP/OIDC/LDAP/安全/策略/附件/配置/自定义客户端）
+    if p.starts_with("smtp/") || p.starts_with("oidc/") || p.starts_with("ldap/")
+        || p.starts_with("security/") || p.starts_with("strategy/") || p.starts_with("config/")
+        || p.starts_with("rustdesk/") || p.starts_with("custom") || p.starts_with("peer/permission")
+    {
+        return Some(crate::perm::SETTINGS_MANAGE);
+    }
+    // 角色/组织 管理
+    if p.starts_with("role/") || p.starts_with("company/") || p.starts_with("department/") || p.starts_with("location/") {
+        return Some(crate::perm::SETTINGS_MANAGE);
+    }
+    // 地址簿/标签：归到 devices.edit
+    if p.starts_with("address_book/") || p.starts_with("ab_collection/") || p.starts_with("ab_peers/")
+        || p.starts_with("ab_") || p.starts_with("tag/") {
+        return Some(crate::perm::DEVICES_EDIT);
+    }
+    None
+}

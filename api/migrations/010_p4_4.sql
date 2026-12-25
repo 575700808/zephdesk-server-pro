@@ -1,0 +1,15 @@
+-- P4-4: LDAP 认证配置
+
+CREATE TABLE IF NOT EXISTS ldap_config (
+    id BIGSERIAL PRIMARY KEY,
+    host VARCHAR(256) NOT NULL DEFAULT '',
+    port INT NOT NULL DEFAULT 389,
+    base_dn VARCHAR(512) NOT NULL DEFAULT '',
+    bind_dn VARCHAR(512) NOT NULL DEFAULT '',
+    bind_password VARCHAR(512) NOT NULL DEFAULT '',
+    user_filter VARCHAR(512) NOT NULL DEFAULT '(uid={username})',
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    tls BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

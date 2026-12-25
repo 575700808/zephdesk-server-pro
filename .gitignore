@@ -1,0 +1,15 @@
+# Rust
+api/target/
+*.rs.bk
+
+# Node
+admin/node_modules/
+admin/dist/
+admin/test-results/
+admin/.umi/
+admin/.umi-production/
+admin/src/.umi-production/
+
+# misc
+*.log
+.DS_Store

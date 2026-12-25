@@ -1,0 +1,268 @@
+import React, { useEffect, useState, useCallback } from "react";
+import {
+  Card, Table, Tag, Button, Space, Input, Breadcrumb, Typography, message, Popconfirm, Modal, Form, Select,
+} from "antd";
+import {
+  PlusOutlined, ImportOutlined, DeleteOutlined, ReloadOutlined,
+  SettingOutlined, ColumnHeightOutlined, EyeInvisibleOutlined,
+} from "@ant-design/icons";
+import { useNavigate, Link } from "@umijs/max";
+import { api } from "@/services/api";
+import { useI18n } from "@/i18n";
+
+const { Title } = Typography;
+
+export default function Devices() {
+  const { t } = useI18n();
+  const [data, setData] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [keyword, setKeyword] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [permOpen, setPermOpen] = useState(false);
+  const [permPeer, setPermPeer] = useState<any>(null);
+  const [permList, setPermList] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [groups, setGroups] = useState<any[]>([]);
+  const [permTarget, setPermTarget] = useState<string>("");
+  const [permLevel, setPermLevel] = useState<number>(1);
+  const [form] = Form.useForm();
+  const navigate = useNavigate();
+
+  const load = useCallback(async (p = page, ps = pageSize) => {
+    setLoading(true);
+    try {
+      const res = await api.peers({ page: p, page_size: ps });
+      setData(res.list || []);
+      setTotal(res.total || 0);
+    } catch (e: any) {
+      message.error(e.message || t("devices.loadFailed"));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, pageSize]);
+
+  useEffect(() => { load(); }, [page, pageSize]);
+
+  const openPerm = async (peer: any) => {
+    setPermPeer(peer);
+    setPermOpen(true);
+    try {
+      const [pl, us, gs] = await Promise.all([
+        api.peerPermissionList({ peer_id: peer.id }),
+        api.users({ page: 1, page_size: 100 }),
+        api.groups({ page: 1, page_size: 100 }),
+      ]);
+      setPermList(pl.list || []);
+      setUsers(us.list || []);
+      setGroups(gs.list || []);
+    } catch (e: any) { message.error(e.message); }
+  };
+
+  const onAssign = async () => {
+    if (!permTarget) { message.warning(t("access.targetRequired")); return; }
+    const [kind, id] = permTarget.split(":");
+    try {
+      await api.peerPermissionAssign({
+        peer_id: permPeer?.id,
+        user_id: kind === "u" ? Number(id) : 0,
+        group_id: kind === "g" ? Number(id) : 0,
+        permission: permLevel,
+      });
+      message.success(t("common.success"));
+      const pl = await api.peerPermissionList({ peer_id: permPeer?.id });
+      setPermList(pl.list || []);
+    } catch (e: any) { message.error(e.message); }
+  };
+
+  const onRevokePerm = async (id: number) => {
+    try {
+      await api.peerPermissionRevoke(id);
+      message.success(t("common.success"));
+      const pl = await api.peerPermissionList({ peer_id: permPeer?.id });
+      setPermList(pl.list || []);
+    } catch (e: any) { message.error(e.message); }
+  };
+
+  const filtered = data.filter((d) => {
+    if (keyword && !(d.id || "").includes(keyword) && !(d.hostname || "").toLowerCase().includes(keyword.toLowerCase())) return false;
+    return true;
+  });
+
+  const columns = [
+    {
+      title: "ID",
+      dataIndex: "id",
+      render: (v: string) => <Space size={6}><span style={{ opacity: .5 }}>◉</span>{v}</Space>,
+    },
+    { title: t("devices.device"), dataIndex: "hostname", width: 150 },
+    { title: t("devices.alias"), dataIndex: "alias", width: 130 },
+    {
+      title: "OS",
+      dataIndex: "os",
+      width: 110,
+      render: (v: string) => v || "-",
+    },
+    {
+      title: "Version",
+      dataIndex: "version",
+      width: 90,
+      render: (v: string) => v || "-",
+    },
+    {
+      title: "Status",
+      dataIndex: "online",
+      width: 90,
+      render: (_: any, r: any) => {
+        const online = r.last_online_time && (Date.now() / 1000 - Number(r.last_online_time)) < 120;
+        return <Tag color={online ? "success" : "default"}>{online ? t("common.online") : t("common.offline")}</Tag>;
+      },
+    },
+    { title: t("devices.note"), width: 100, dataIndex: "note", render: (v: string) => v || "-" },
+    {
+      title: "Action",
+      key: "action",
+      width: 130,
+      render: (_: any, r: any) => (
+        <Space size={8}>
+          <Link to="#" onClick={(e) => { e.preventDefault(); openPerm(r); }}>{t("access.perm")}</Link>
+          <Link to={`/devices/edit/${r.row_id}`}>{t("common.edit")}</Link>
+          <Popconfirm title={t("common.deleteConfirm")} onConfirm={async () => {
+            await api.peerDelete(r.row_id);
+            message.success(t("common.deleted"));
+            load();
+          }}>
+            <Link to="#" style={{ color: "#ff4d4f" }}>{t("common.delete")}</Link>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <div>
+      <Breadcrumb items={[{ title: "Shared" }, { title: "Devices" }]} />
+      <Title level={4} style={{ margin: "8px 0 16px" }}>{t("devices.title")}</Title>
+
+      <Card size="small" style={{ marginBottom: 16 }}>
+        <Space size={24} wrap>
+          <Space>
+            <span style={{ opacity: .75 }}>{t("devices.idDevice")}:</span>
+            <Input placeholder={t("common.pleaseEnter")} style={{ width: 240 }} value={keyword}
+              onChange={(e) => setKeyword(e.target.value)} allowClear />
+          </Space>
+          <Space>
+            <Button onClick={() => { setKeyword(""); load(1, pageSize); }}>{t("common.reset")}</Button>
+            <Button type="primary" onClick={() => load(1, pageSize)}>{t("common.search")}</Button>
+          </Space>
+        </Space>
+      </Card>
+
+      <Card
+        size="small"
+        title={t("devices.title")}
+        extra={
+          <Space>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>{t("common.add")}</Button>
+            <Button icon={<ImportOutlined />}>{t("devices.import")}</Button>
+            <Button icon={<DeleteOutlined />}>{t("devices.recycleBin")}</Button>
+            <Button type="text" icon={<ReloadOutlined />} onClick={() => load()} />
+            <Button type="text" icon={<ColumnHeightOutlined />} />
+            <Button type="text" icon={<SettingOutlined />} />
+          </Space>
+        }
+      >
+        <Table
+          columns={columns}
+          dataSource={filtered}
+          rowKey="row_id"
+          size="small"
+          loading={loading}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showTotal: (t, range) => `${range[0]}-${range[1]} of ${t} items`,
+            showSizeChanger: true,
+            pageSizeOptions: ["10", "20", "50"],
+            onChange: (p, ps) => { setPage(p); setPageSize(ps); },
+          }}
+        />
+      </Card>
+
+      <Modal title={t("devices.add")} open={modalOpen} onCancel={() => setModalOpen(false)}
+        onOk={async () => {
+          try {
+            const v = await form.validateFields();
+            await api.peerCreate(v);
+            message.success(t("devices.addSuccess"));
+            setModalOpen(false);
+            form.resetFields();
+            load(1, pageSize);
+          } catch (e: any) { message.error(e.message); }
+        }}>
+        <Form form={form} layout="vertical">
+          <Form.Item name="id" label={t("common.id")} rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item name="alias" label={t("devices.alias")}><Input /></Form.Item>
+          <Form.Item name="hostname" label={t("ab.hostname")}><Input /></Form.Item>
+          <Form.Item name="os" label={t("devices.os")}><Input /></Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title={`${t("access.permTitle")} - ${permPeer?.id || ""}`}
+        open={permOpen}
+        onCancel={() => setPermOpen(false)}
+        footer={null}
+        width={640}
+      >
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Select
+            style={{ width: 220 }}
+            placeholder={t("access.selectTarget")}
+            value={permTarget || undefined}
+            onChange={setPermTarget}
+            options={[
+              ...users.map((u: any) => ({ value: `u:${u.id}`, label: `${t("access.user")}: ${u.username}` })),
+              ...groups.map((g: any) => ({ value: `g:${g.id}`, label: `${t("access.group")}: ${g.name}` })),
+            ]}
+          />
+          <Select
+            style={{ width: 140 }}
+            value={permLevel}
+            onChange={setPermLevel}
+            options={[
+              { value: 1, label: t("access.readonly") },
+              { value: 2, label: t("access.readwrite") },
+              { value: 3, label: t("access.full") },
+            ]}
+          />
+          <Button type="primary" onClick={onAssign}>{t("access.assign")}</Button>
+        </Space>
+        <Table
+          rowKey="id"
+          size="small"
+          pagination={false}
+          dataSource={permList}
+          columns={[
+            { title: t("common.id"), dataIndex: "id", width: 60 },
+            { title: t("access.userId"), dataIndex: "user_id", width: 70 },
+            { title: t("access.groupId"), dataIndex: "group_id", width: 70 },
+            { title: t("access.deviceGroupId"), dataIndex: "device_group_id", width: 90 },
+            { title: t("access.permission"), dataIndex: "permission", width: 90 },
+            {
+              title: t("common.action"),
+              render: (_: any, r: any) => (
+                <Popconfirm title={t("access.revokeConfirm")} onConfirm={() => onRevokePerm(r.id)}>
+                  <Button size="small" danger>{t("access.revoke")}</Button>
+                </Popconfirm>
+              ),
+            },
+          ]}
+        />
+      </Modal>
+    </div>
+  );
+}
