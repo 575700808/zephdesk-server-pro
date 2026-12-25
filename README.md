@@ -41,7 +41,9 @@ cd admin && npm install && npx max build
 本项目的原有功能基于 RustDesk 的 API 生态（AGPL-3.0）。ZephDesk Server Pro 的
 权限体系、组织架构、Web 控制台、用户面板等为自研实现。
 
-本软件与 RustDesk 官方无任何合作关系。
+本软件与 RustDesk 官方（Purslane Tech Pte. Ltd.）**没有任何隶属、合作或背书关系**；
+文中出现的 "RustDesk" 仅作来源描述（描述性引用），其商标归权利所有人所有。
+内嵌的 WebClient 来自 RustDesk 开源项目（AGPL-3.0）。
 
 ## 许可
 
