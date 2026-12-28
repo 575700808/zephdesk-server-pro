@@ -149,6 +149,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/relay_server/list", get(relay_server_list))
         .route("/relay_server/save", post(relay_server_save))
         .route("/relay_server/delete", post(relay_server_delete))
+        .route("/geoip/status", get(geoip_status))
+        .route("/geoip/lookup", get(geoip_lookup))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let roles = crate::routes::roles::router()
@@ -2434,7 +2436,7 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
     // P5-1：源码包 / 构建任务 → settings.manage
     if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("build_machine/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-2：中继管理 → settings.manage
-    if p.starts_with("relay_server/") { return Some(crate::perm::SETTINGS_MANAGE); }
+    if p.starts_with("relay_server/") || p.starts_with("geoip/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // 地址簿/标签：归到 devices.edit
     if p.starts_with("address_book/") || p.starts_with("ab_collection/") || p.starts_with("ab_peers/")
         || p.starts_with("ab_") || p.starts_with("tag/") {
@@ -3218,4 +3220,20 @@ async fn relay_server_save(State(st): State<AppState>, Json(f): Json<RelayServer
 async fn relay_server_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
     sqlx::query("DELETE FROM relay_servers WHERE id = $1").bind(f.id).execute(&st.pool).await?;
     Ok(ok(json!({ "id": f.id })))
+}
+
+
+// ---------- P5-2b GeoIP 状态 / 查询（调试用） ----------
+
+async fn geoip_status() -> Json<Value> {
+    ok(json!({
+        "available": crate::geoip::is_available(),
+        "source": "DB-IP Lite (CC BY 4.0)"
+    }))
+}
+
+async fn geoip_lookup(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let ip = q.get("ip").cloned().unwrap_or_default();
+    let country = crate::geoip::lookup_country(&ip);
+    ok(json!({ "ip": ip, "country": country }))
 }

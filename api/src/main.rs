@@ -7,6 +7,7 @@ mod crypto;
 mod ssh_exec;
 mod build_worker;
 mod state;
+mod geoip;
 mod token;
 mod totp;
 mod smtp;
