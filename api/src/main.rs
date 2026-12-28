@@ -3,6 +3,9 @@ mod config;
 mod models;
 mod perm;
 mod routes;
+mod crypto;
+mod ssh_exec;
+mod build_worker;
 mod state;
 mod token;
 mod totp;
@@ -13,6 +16,8 @@ mod web;
 
 use anyhow::Result;
 use axum::Router;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
@@ -45,6 +50,7 @@ async fn main() -> Result<()> {
         cfg: cfg.clone(),
         login_limits: std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
     };
+    build_worker::spawn_worker(state.clone());
     let app = build_app(state);
 
     let addr = format!("{}:{}", cfg.listen_host, cfg.listen_port);
@@ -59,9 +65,7 @@ fn build_app(state: AppState) -> Router {
     let mut app = Router::new()
         .nest("/api", routes::api::router())
         .nest("/api/admin", routes::admin::router(state.clone()))
-        .nest("/api/user", routes::user::router())
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http());
+        .nest("/api/user", routes::user::router());
 
     // WebClient 静态目录: /web/ （自定义 handler，渲染 index.html 的 custom-config）
     let _ = &cfg.web_dir;
@@ -77,13 +81,26 @@ fn build_app(state: AppState) -> Router {
         .route("/console/admin", axum::routing::get(web::admin_service))
         .route("/console/admin/", axum::routing::get(web::admin_service))
         .route("/console/admin/{*path}", axum::routing::get(web::admin_service))
+        // base=/console/ 后的静态资源与 SPA 路由（login / admin/* / user/*）
+        .route("/console/{*path}", axum::routing::get(web::admin_service))
         // 旧路径兼容
         .route("/web", axum::routing::get(web::web_service))
         .route("/web/", axum::routing::get(web::web_service))
         .route("/web/{*path}", axum::routing::get(web::web_service))
         .route("/admin", axum::routing::get(web::admin_service))
         .route("/admin/", axum::routing::get(web::admin_service))
-        .route("/admin/{*path}", axum::routing::get(web::admin_service));
+        .route("/admin/{*path}", axum::routing::get(web::admin_service))
+        // 放在所有 route 之后：axum 的 layer 只对已添加的路由生效
+        .layer(
+            // 只压静态资源（js/wasm/png/svg…）：WebClient 的 Dart HTTP 客户端对 JSON 响应
+            // 不会自动解 gzip，压缩 /api/* 的 JSON 会导致 "FormatException: SyntaxError"。
+            // 所以排除 application/json（以及默认排除项）。
+            CompressionLayer::new().compress_when(
+                DefaultPredicate::new().and(NotForContentType::new("application/json")),
+            ),
+        )
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http());
 
     app.with_state(state)
 }

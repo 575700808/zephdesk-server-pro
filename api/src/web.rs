@@ -6,6 +6,12 @@ use axum::{
 
 use crate::state::AppState;
 
+/// 静态资源缓存策略：
+/// - HTML / SPA 入口：no-store（每次都向服务器确认，避免升级后白屏）
+/// - 其余静态资源（js/css/png...）：no-cache（用 ETag/Last-Modified 协商，命中 304 更快）
+const NO_CACHE: &str = "no-store, max-age=0";
+const REVALIDATE: &str = "no-cache, max-age=0";
+
 /// /web 路径的服务 handler：空路径(/web, /web/)渲染 index.html 并注入 custom-config，
 /// 其余路径按静态文件从 web_dir 读取。
 pub async fn web_service(State(st): State<AppState>, req: Request) -> Response {
@@ -26,7 +32,15 @@ pub async fn web_service(State(st): State<AppState>, req: Request) -> Response {
     match tokio::fs::read(&file_path).await {
         Ok(data) => {
             let ct = mime_for(&file_path);
-            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, ct)], data).into_response()
+            (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, ct.to_string()),
+                    (axum::http::header::CACHE_CONTROL, REVALIDATE.to_string()),
+                ],
+                data,
+            )
+                .into_response()
         }
         Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
@@ -77,9 +91,17 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
             if !st.cfg.key.is_empty() {
                 cfg.push_str(&format!("key={}\n", st.cfg.key));
             }
+            cfg.push_str("app-name=ZephDesk\n");
             cfg.push_str("local-assets=Y\n");
             html = html.replace("{{CUSTOM_CONFIG}}", &cfg);
-            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], html)
+            (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                    (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
+                ],
+                html,
+            )
                 .into_response()
         }
         Err(e) => {
@@ -93,25 +115,47 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
 /// 静态文件存在则返回；否则回落到 index.html（前端路由由 SPA 处理）
 pub async fn admin_service(State(st): State<AppState>, req: Request) -> Response {
     let uri_path = req.uri().path().to_string();
+    // base 已改为 /console/：静态资源在 /console/<file>，路由在 /console/(login|admin/*|user/*)
+    // 兼容旧的 /console/admin/* 与 /admin/*
     let rel = uri_path
         .strip_prefix("/console/admin")
+        .or_else(|| uri_path.strip_prefix("/console/web"))
+        .or_else(|| uri_path.strip_prefix("/console"))
         .or_else(|| uri_path.strip_prefix("/admin"))
         .unwrap_or("")
         .trim_start_matches('/')
         .to_string();
+    // 静态资源判定：带扩展名的才算文件，其余走 SPA fallback
+    let looks_like_file = rel.contains('.') && !rel.ends_with('/');
 
-    if !rel.is_empty() && !rel.contains("..") {
+    if looks_like_file && !rel.contains("..") {
         let file_path = format!("{}/{}", st.cfg.admin_dir, rel);
         if let Ok(data) = tokio::fs::read(&file_path).await {
             let ct = mime_for(&file_path);
-            return (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, ct)], data).into_response();
+            return (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, ct.to_string()),
+                    (axum::http::header::CACHE_CONTROL, REVALIDATE.to_string()),
+                ],
+                data,
+            )
+                .into_response();
         }
     }
 
     // SPA fallback
     let index_path = format!("{}/index.html", st.cfg.admin_dir);
     match tokio::fs::read_to_string(&index_path).await {
-        Ok(html) => (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response(),
+        Ok(html) => (
+            StatusCode::OK,
+            [
+                (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
+            ],
+            html,
+        )
+            .into_response(),
         Err(e) => (StatusCode::NOT_FOUND, format!("admin ui not found at {index_path}: {e}")).into_response(),
     }
 }

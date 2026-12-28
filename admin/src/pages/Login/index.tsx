@@ -16,8 +16,16 @@ export default function Login() {
   const [oidcUrl, setOidcUrl] = useState<string>("");
   const [need2fa, setNeed2fa] = useState(false);
   const [otp, setOtp] = useState("");
+  const [branding, setBranding] = useState<any>(null);
   const [form] = Form.useForm();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    // 读品牌配置（site_name / logo / subtitle）
+    fetch("/api/branding").then(r => r.json()).then(j => {
+      if (j && j.code === 0 && j.data) setBranding(j.data);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     // OIDC 回调：/?oidc_token=xxx → 存 token 并进 welcome
@@ -26,7 +34,7 @@ export default function Login() {
     if (ot) {
       setToken(ot);
       window.history.replaceState({}, "", window.location.pathname);
-      navigate("/welcome");
+      navigate("/admin/welcome");
       return;
     }
     // 查询是否有可用的第三方登录
@@ -41,10 +49,11 @@ export default function Login() {
     try {
       const data = await api.login(values.username, values.password, need2fa ? otp : undefined);
       setToken(data.access_token);
+      try { localStorage.setItem("rd-user", JSON.stringify(data.user || {})); } catch {}
       message.success(t("login.success"));
       // 按角色分流：管理员 → /welcome（管理后台），普通用户 → /user/devices（用户面板）
       const isAdmin = data.user?.is_admin === true;
-      navigate(isAdmin ? "/welcome" : "/user/devices");
+      navigate(isAdmin ? "/admin/welcome" : "/user/devices");
     } catch (e: any) {
       const msg = e?.message || "";
       if (msg.includes("Need2FA")) {
@@ -66,7 +75,7 @@ export default function Login() {
         alignItems: "center",
         justifyContent: "center",
         background: dark
-          ? "linear-gradient(135deg, #141414 0%, #0d0f12 100%)"
+          ? "linear-gradient(135deg, #1f1f1f 0%, #191919 100%)"
           : "linear-gradient(135deg, #f0f5ff 0%, #e6f4ff 100%)",
       }}
     >
@@ -107,9 +116,11 @@ export default function Login() {
 
       <Card style={{ width: "100%", maxWidth: 400, margin: "0 16px", borderRadius: 12, boxShadow: "0 8px 32px rgba(0,0,0,.12)" }}>
         <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <div style={{ width: 48, height: 48, borderRadius: 12, background: "#1677ff", color: "#fff", fontSize: 20, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>RD</div>
-          <Title level={4} style={{ marginTop: 12, marginBottom: 4 }}>{t("login.title")}</Title>
-          <Text type="secondary">{t("login.subtitle")}</Text>
+          <img src={branding?.logo_data || "/console/zephdesk_logo_48.png"} alt={branding?.site_name || "ZephDesk"} style={{ width: 48, height: 48, borderRadius: 12, display: "inline-block", objectFit: "contain" }} />
+          <Title level={4} style={{ marginTop: 12, marginBottom: 4 }}>{branding?.site_name || t("login.title")}</Title>
+          {(branding?.show_subtitle !== false) && (
+            <Text type="secondary">{branding?.login_subtitle || t("login.subtitle")}</Text>
+          )}
         </div>
         <Form form={form} onFinish={onFinish} size="large">
           <Form.Item name="username" rules={[{ required: true, message: t("login.usernameRequired") }]}>
@@ -138,6 +149,13 @@ export default function Login() {
           </Button>
         )}
       </Card>
+      <div style={{
+        position: "fixed", bottom: 16, left: 0, right: 0,
+        textAlign: "center", fontSize: 12, color: dark ? "rgba(255,255,255,.45)" : "#8c8c8c",
+        pointerEvents: "none",
+      }}>
+        © 2026 ZephDesk
+      </div>
     </div>
   );
 }

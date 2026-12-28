@@ -16,6 +16,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(index))
+        .route("/branding", get(branding_get))
         .route("/version", get(version))
         .route("/heartbeat", post(heartbeat))
         .route("/login-options", get(login_options))
@@ -29,19 +30,19 @@ pub fn router() -> Router<AppState> {
         .route("/peers", get(peers))
         .route("/device-group/accessible", get(device_group_accessible))
         .route("/ab", get(ab_get).post(ab_update))
-        .route("/ab/personal", post(ab_personal))
-        .route("/ab/settings", post(ab_settings))
-        .route("/ab/shared/profiles", post(ab_shared_profiles))
-        .route("/ab/peers", post(ab_peers))
-        .route("/ab/tags/{guid}", post(ab_tags))
-        .route("/ab/peer/add/{guid}", post(ab_peer_add))
+        .route("/ab/personal", get(ab_personal).post(ab_personal))
+        .route("/ab/settings", get(ab_settings).post(ab_settings))
+        .route("/ab/shared/profiles", get(ab_shared_profiles).post(ab_shared_profiles))
+        .route("/ab/peers", get(ab_peers).post(ab_peers))
+        .route("/ab/tags/{guid}", get(ab_tags).post(ab_tags))
+        .route("/ab/peer/add/{guid}", get(ab_peer_add).post(ab_peer_add))
         .route("/ab/peer/{guid}", axum::routing::delete(ab_peer_del))
         .route("/ab/peer/update/{guid}", axum::routing::put(ab_peer_update))
-        .route("/ab/tag/add/{guid}", post(ab_tag_add))
+        .route("/ab/tag/add/{guid}", get(ab_tag_add).post(ab_tag_add))
         .route("/ab/tag/rename/{guid}", axum::routing::put(ab_tag_rename))
         .route("/ab/tag/update/{guid}", axum::routing::put(ab_tag_update))
         .route("/ab/tag/{guid}", axum::routing::delete(ab_tag_del))
-        .route("/shared-peer", post(shared_peer))
+        .route("/shared-peer", get(shared_peer).post(shared_peer))
         .route("/lic/wc", get(lic_wc))
         .route("/lic", get(lic_wc))
         .route("/server-config", post(server_config))
@@ -184,10 +185,22 @@ async fn login(
     .execute(&st.pool)
     .await;
 
+    // WebClient(Flutter) 登录成功后读的是 user.name / user.display_name
+    // （见 main.dart.js：b.user.name / b.user.display_name / b.user.avatar / b.user.status）
+    // user_payload 只有 username / nickname，这里补别名，username 保持兼容 admin 前端。
+    let mut user_obj = user_payload(&user);
+    if let Some(obj) = user_obj.as_object_mut() {
+        obj.insert("name".into(), json!(user.username));
+        obj.insert(
+            "display_name".into(),
+            json!(if user.nickname.is_empty() { user.username.clone() } else { user.nickname.clone() }),
+        );
+        obj.insert("note".into(), json!(user.remark));
+    }
     Ok(Json(json!({
         "access_token": token,
         "type": "access_token",
-        "user": user_payload(&user),
+        "user": user_obj,
     })))
 }
 
@@ -251,7 +264,20 @@ async fn current_user(st: &AppState, headers: &HeaderMap) -> Result<Option<User>
 
 async fn user_info(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
     match current_user(&st, &headers).await? {
-        Some(u) => Ok(ok(user_payload(&u))),
+        Some(u) => {
+            // WebClient(Flutter) 的 /api/currentUser 解析器读的是 name / display_name
+            // （见 main.dart.js 的 ban()：name, display_name, avatar, email, note, verifier, status, is_admin）
+            // 我们库里是 username / nickname，这里做一次别名映射，username 保持不变兼容旧前端。
+            let mut v = user_payload(&u);
+            if let Some(obj) = v.as_object_mut() {
+                let name = u.username.clone();
+                let display = if u.nickname.is_empty() { u.username.clone() } else { u.nickname.clone() };
+                obj.insert("name".into(), json!(name));
+                obj.insert("display_name".into(), json!(display));
+                obj.insert("note".into(), json!(u.remark));
+            }
+            Ok(Json(v))
+        }
         None => Err(AppError::unauthorized("Please login first")),
     }
 }
@@ -282,18 +308,35 @@ async fn peers(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, AppError> {
-    let _u = require_user(&st, &headers).await?;
+    let u = require_user(&st, &headers).await?;
     let (page_no, page_size) = pagination(&q);
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM peers")
-        .fetch_one(&st.pool)
-        .await?;
-    let rows = sqlx::query_as::<_, Peer>(
-        "SELECT * FROM peers ORDER BY row_id LIMIT $1 OFFSET $2",
-    )
-    .bind(page_size)
-    .bind((page_no - 1) * page_size)
-    .fetch_all(&st.pool)
-    .await?;
+    // 与地址簿一致的范围过滤：超管→全部；部门管理员→本部门树下的用户；普通用户→自己。
+    // （之前是 `SELECT * FROM peers` 无过滤 → 任何登录用户都能列出全部设备）
+    let scope = ab_scope_user_ids(&st, &u).await;
+    let (total, rows) = match scope {
+        None => {
+            let total: i64 = sqlx::query_scalar("SELECT count(*) FROM peers")
+                .fetch_one(&st.pool).await?;
+            let rows = sqlx::query_as::<_, Peer>(
+                "SELECT * FROM peers ORDER BY row_id LIMIT $1 OFFSET $2",
+            )
+            .bind(page_size).bind((page_no - 1) * page_size)
+            .fetch_all(&st.pool).await?;
+            (total, rows)
+        }
+        Some(ids) => {
+            let total: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM peers WHERE user_id = ANY($1)",
+            )
+            .bind(&ids).fetch_one(&st.pool).await?;
+            let rows = sqlx::query_as::<_, Peer>(
+                "SELECT * FROM peers WHERE user_id = ANY($1) ORDER BY row_id LIMIT $2 OFFSET $3",
+            )
+            .bind(&ids).bind(page_size).bind((page_no - 1) * page_size)
+            .fetch_all(&st.pool).await?;
+            (total, rows)
+        }
+    };
     Ok(ok(page(rows, total, page_no, page_size)))
 }
 
@@ -317,15 +360,101 @@ async fn device_group_accessible(
 
 // ---------- address book ----------
 
+
+/// 把 AddressBook 行转成 WebClient 期望的 peer JSON（camelCase 字段）
+fn build_ab_peers(rows: &[AddressBook]) -> Vec<Value> {
+    rows.iter().map(|r| {
+        let tags_val: Value = serde_json::from_str(&r.tags).unwrap_or(json!([]));
+        json!({
+            "id": r.id,
+            "hash": r.hash,
+            "password": r.password,
+            "username": r.username,
+            "hostname": r.hostname,
+            "platform": r.platform,
+            "alias": r.alias,
+            "tags": tags_val,
+            "forceAlwaysRelay": r.force_always_relay,
+            "rdpPort": r.rdp_port,
+            "rdpUsername": r.rdp_username,
+            "loginName": r.login_name,
+            "online": r.online,
+            "collection_id": r.collection_id,
+        })
+    }).collect()
+}
+
+/// 递归取部门树下所有部门 id（含自身）
+async fn department_subtree(st: &AppState, root: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut queue: Vec<i64> = vec![root];
+    let mut guard = 0;
+    while let Some(d) = queue.pop() {
+        if out.contains(&d) || guard > 1000 { continue; }
+        out.push(d);
+        guard += 1;
+        if let Ok(kids) = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM departments WHERE parent_id = $1",
+        ).bind(d).fetch_all(&st.pool).await {
+            for k in kids { queue.push(k); }
+        }
+    }
+    out
+}
+
+/// 当前用户能看到哪些 user_id 的地址簿：
+/// - 超管 / is_admin 无 role → None（全部）
+/// - 有 devices.view（全局查看，非 super_admin）→ 部门管理员：本部门树下的用户 id 列表
+/// - 其他 → Some(vec![自己])
+async fn ab_scope_user_ids(st: &AppState, u: &User) -> Option<Vec<i64>> {
+    let super_admin = crate::perm::is_super(st, u).await
+        || (u.is_admin && u.role_id == 0);
+    if super_admin { return None; }
+    if crate::perm::has_perm(st, u, crate::perm::DEVICES_VIEW).await {
+        // 部门管理员：本部门（含子部门）下的用户
+        if u.department_id <= 0 { return Some(vec![u.id]); }
+        let depts = department_subtree(st, u.department_id).await;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE department_id = ANY($1)",
+        ).bind(&depts).fetch_all(&st.pool).await.unwrap_or_default();
+        let mut out = ids;
+        if !out.contains(&u.id) { out.push(u.id); }
+        return Some(out);
+    }
+    Some(vec![u.id])
+}
+
 async fn ab_get(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
     let u = require_user(&st, &headers).await?;
-    let rows = sqlx::query_as::<_, AddressBook>(
-        "SELECT * FROM address_books WHERE user_id = $1 ORDER BY row_id",
-    )
-    .bind(u.id)
-    .fetch_all(&st.pool)
-    .await?;
-    Ok(ok(json!({"list": rows, "total": rows.len()})))
+    // 地址簿可见范围（权限 + 组织架构）：
+    //   超管/管理员(无role) → 全部
+    //   部门管理员（有 devices.view 非 super_admin）→ 本部门树下的用户
+    //   普通用户 → 只看自己
+    let rows = match ab_scope_user_ids(&st, &u).await {
+        None => sqlx::query_as::<_, AddressBook>(
+            "SELECT * FROM address_books ORDER BY row_id",
+        )
+        .fetch_all(&st.pool)
+        .await?,
+        Some(ids) => sqlx::query_as::<_, AddressBook>(
+            "SELECT * FROM address_books WHERE user_id = ANY($1) ORDER BY row_id",
+        )
+        .bind(&ids)
+        .fetch_all(&st.pool)
+        .await?,
+    };
+
+    // WebClient(Flutter) 的地址簿解析（main.dart.js: aJw()）期望的 JSON 结构：
+    //   { "tags": [...], "peers": [ { id, hash, password, username, hostname, platform,
+    //       alias, tags: [...], forceAlwaysRelay, rdpPort, rdpUsername, loginName, ... } ],
+    //     "tag_colors": "<json string>" }
+    // 字段是 camelCase（不是 DB 的下划线命名）。之前我们返回 {list,total} → peers 找不到 →
+    // WebClient 显示「地址簿内无被控端」。
+    let peers = build_ab_peers(&rows);
+
+    let inner = json!({ "tags": [], "peers": peers, "tag_colors": "{}" });
+    // data 必须是 JSON 字符串（WebClient 做 JSON.parse(resp.data)）
+    Ok(ok(json!(inner.to_string())))
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,7 +538,26 @@ async fn insert_ab(st: &AppState, user_id: i64, item: &AddressBookInput, collect
 }
 
 async fn ab_personal(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, AppError> {
-    ab_get(State(st), headers).await
+    // 个人地址簿：不管是不是管理员，都只看自己的（与 /api/ab 的「管理员看全部」区分开）
+    let u = require_user(&st, &headers).await?;
+    let rows = sqlx::query_as::<_, AddressBook>(
+        "SELECT * FROM address_books WHERE user_id = $1 ORDER BY row_id",
+    )
+    .bind(u.id)
+    .fetch_all(&st.pool)
+    .await?;
+    let peers = build_ab_peers(&rows);
+    // WebClient 的 /api/ab/personal 解析（main.dart.js EI/aNc）读的是【顶层】的 `guid`：
+    //   n.e = J.U(j, "guid")
+    // 没有 guid → n.e=null → 「我的地址簿」集合不会被加入 → 地址簿下拉消失（只剩标签）。
+    // 所以这里返回扁平 JSON（不包 {code,data}），顶层带 guid。
+    let guid = format!("personal-{}", u.id);
+    Ok(Json(json!({
+        "guid": guid,
+        "tags": [],
+        "peers": peers,
+        "tag_colors": "{}",
+    })))
 }
 
 async fn ab_settings() -> Json<Value> {
@@ -436,17 +584,56 @@ async fn ab_shared_profiles(State(st): State<AppState>, headers: HeaderMap) -> R
     .bind(group_id)
     .fetch_all(&st.pool)
     .await?;
-    let list: Vec<Value> = rows
+    // WebClient（main.dart.js: _getSharedAbProfiles）读的是**顶层**的 `total` + `data` 数组，
+    // 每项字段：guid / name / owner / note / info / rule。
+    // 不是 {code,data:{list}} 包装（我们之前用 ok(page(...)) → 它找 data 找不到 → 地址簿列表空白）。
+    let mut list: Vec<Value> = rows
         .iter()
         .map(|c| {
             json!({
-                "id": c.id, "name": c.name, "user_id": c.user_id,
-                "is_shared": c.is_shared,
+                "guid": c.id.to_string(),
+                "name": c.name,
+                "owner": c.user_id.to_string(),
+                "note": "",
+                "info": "",
+                "rule": 0,
             })
         })
         .collect();
+
+    // 超管 / 部门管理员：把范围内每个用户的「个人地址簿」也作为一个 profile 列出来
+    // （WebClient 的地址簿下拉 = 「我的地址簿」+ shared/profiles 里的每一项）。
+    // 这样超管能看到「user1 的地址簿」等其他人的地址簿。
+    if let Some(scope_ids) = ab_scope_user_ids(&st, &u).await {
+        // 非超管（部门管理员/普通用户）：只列自己（个人地址簿已在客户端是默认项，无需重复）
+        let _ = scope_ids;
+    } else {
+        // None = 超管 → 列出所有有设备地址簿的用户
+        if let Ok(users) = sqlx::query_as::<_, User>(
+            "SELECT * FROM users ORDER BY id",
+        ).fetch_all(&st.pool).await {
+            for uu in users {
+                if uu.id == u.id { continue; }  // 自己的就是「我的地址簿」，不重复
+                // 只有当这个用户有 address_books 记录时才列
+                let cnt: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM address_books WHERE user_id = $1 AND deleted_at IS NULL",
+                ).bind(uu.id).fetch_one(&st.pool).await.unwrap_or(0);
+                if cnt > 0 {
+                    list.push(json!({
+                        "guid": format!("personal-{}", uu.id),
+                        "name": format!("{} 的地址簿", uu.username),
+                        "owner": uu.id.to_string(),
+                        "note": "",
+                        "info": "",
+                        "rule": 0,
+                    }));
+                }
+            }
+        }
+    }
+
     let total = list.len() as i64;
-    Ok(ok(page(list, total, 1, 100)))
+    Ok(Json(json!({ "data": list, "total": total })))
 }
 
 /// 地址簿权限判定：用户规则 > 用户组规则 > 所有人规则 > 0
@@ -486,15 +673,39 @@ async fn ab_permission(st: &AppState, collection_id: i64, user_id: i64, group_id
 async fn ab_peers(
     State(st): State<AppState>,
     headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, AppError> {
     let u = require_user(&st, &headers).await?;
-    // 个人地址簿（未删除）
+    // `ab` 参数是地址簿集合 guid：
+    //   - "personal-<user_id>" → 该用户的个人地址簿（超管/部门管理员可按范围查看别人的）
+    //   - 其他/缺省 → 自己的个人地址簿
+    let ab_guid = q.get("ab").cloned().unwrap_or_default();
+    let target_uid: i64 = if let Some(rest) = ab_guid.strip_prefix("personal-") {
+        rest.parse::<i64>().unwrap_or(u.id)
+    } else {
+        u.id
+    };
+
+    // 权限校验：只能看自己；或者超管；或者（部门管理员）target 在本部门树的范围内
+    if target_uid != u.id {
+        match ab_scope_user_ids(&st, &u).await {
+            None => {} // 超管：放行
+            Some(ids) => {
+                if !ids.contains(&target_uid) {
+                    return Err(AppError::forbidden("no permission to view this address book"));
+                }
+            }
+        }
+    }
+
+    // 个人地址簿（未删除）——按 target user 取
     let rows = sqlx::query_as::<_, AddressBook>(
         "SELECT * FROM address_books WHERE user_id = $1 AND deleted_at IS NULL ORDER BY row_id",
     )
-    .bind(u.id)
+    .bind(target_uid)
     .fetch_all(&st.pool)
     .await?;
+    let _ = &u; // (u used above)
     let mut list: Vec<Value> = rows
         .iter()
         .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
@@ -526,12 +737,48 @@ async fn ab_peers(
         list.push(v);
     }
 
+    // WebClient（main.dart.js _getAbPeers）读的是【顶层】的 `total` + `data` 数组
+    // （不是 {code,data:{list}} 包装；包装会让它找不到 data → 「地址簿内无被控端」）
+    // 每项用 A.x2() 解析 —— 要 camelCase 字段（forceAlwaysRelay/rdpPort/rdpUsername/loginName）。
     let total = list.len() as i64;
-    Ok(ok(page(list, total, 1, 100)))
+    let peers: Vec<Value> = list
+        .iter()
+        .map(|v| {
+            // 把 DB 行值转成 x2() 期望的 peer 形状
+            let g = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+            let tags_val = match g("tags") {
+                Value::String(ref t) => serde_json::from_str::<Value>(t).unwrap_or(json!([])),
+                Value::Array(_) => g("tags"),
+                _ => json!([]),
+            };
+            json!({
+                "id": g("id"),
+                "hash": g("hash"),
+                "password": g("password"),
+                "username": g("username"),
+                "hostname": g("hostname"),
+                "platform": g("platform"),
+                "alias": g("alias"),
+                "tags": tags_val,
+                "forceAlwaysRelay": g("force_always_relay"),
+                "rdpPort": g("rdp_port"),
+                "rdpUsername": g("rdp_username"),
+                "loginName": g("login_name"),
+                "online": g("online"),
+                "collection_id": g("collection_id"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": peers, "total": total })))
 }
 
-async fn ab_tags(Path(guid): Path<String>) -> Json<Value> {
-    ok(json!({"guid": guid, "list": []}))
+async fn ab_tags(Path(_guid): Path<String>) -> Json<Value> {
+    // WebClient 的 /api/ab/tags/{guid} 解析（main.dart.js: Eu）直接对响应体 JSON.parse 的结果
+    // 做 for 循环（期望【顶层是数组】，元素 {name, color}）。
+    // 之前返回 {code,data:{guid,list}} 是 Map → 迭代抛
+    // "NoSuchMethodError: method not found: 'iterator'"。
+    // 当前没建 tag 表，返回空数组即可。
+    Json(json!([]))
 }
 
 async fn ab_peer_add(
@@ -1200,4 +1447,33 @@ async fn oidc_callback(
 /// 我们自建环境没有官方 Pro 许可 → 返回空对象即可（WebClient 会以此视为非 Pro）。
 async fn lic_wc() -> Json<Value> {
     Json(json!({}))
+}
+
+
+/// 公开的品牌配置（登录页/控制台从此读）
+async fn branding_get(State(st): State<AppState>) -> Json<Value> {
+    let row: Option<(String, String, String, String, String, bool, String)> = sqlx::query_as(
+        "SELECT site_name, logo_data, favicon_data, primary_color, login_subtitle, show_subtitle, footer_text FROM branding_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    match row {
+        Some((site_name, logo_data, favicon_data, primary_color, login_subtitle, show_subtitle, footer_text)) => {
+            Json(json!({
+                "code": 0, "message": "success",
+                "data": {
+                    "site_name": site_name,
+                    "logo_data": logo_data,
+                    "favicon_data": favicon_data,
+                    "primary_color": primary_color,
+                    "login_subtitle": login_subtitle,
+                    "show_subtitle": show_subtitle,
+                    "footer_text": footer_text,
+                }
+            }))
+        }
+        None => Json(json!({"code": 0, "message": "success", "data": null})),
+    }
 }

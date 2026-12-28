@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use base64::Engine as _;
+use sha2::{Digest as _, Sha256};
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
@@ -110,6 +113,32 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/2fa/setup", post(twofa_setup))
         .route("/2fa/enable", post(twofa_enable))
         .route("/2fa/disable", post(twofa_disable))
+        .route("/branding/current", get(branding_current))
+        .route("/branding/save", post(branding_save))
+        // P5-1 自定义客户端生成器
+        .route("/source_pkg/list", get(source_pkg_list))
+        .route("/source_pkg/upload", post(source_pkg_upload).layer(axum::extract::DefaultBodyLimit::max(300 * 1024 * 1024)))
+        .route("/source_pkg/activate", post(source_pkg_activate))
+        .route("/source_pkg/delete", post(source_pkg_delete))
+        .route("/source_pkg/download/{id}", get(source_pkg_download))
+        .route("/custom_client/template", get(custom_client_template))
+        .route("/custom_client/generate", post(custom_client_generate))
+        .route("/build_job/list", get(build_job_list))
+        .route("/build_job/create", post(build_job_create))
+        .route("/build_job/detail/{id}", get(build_job_detail))
+        .route("/build_job/delete", post(build_job_delete))
+        .route("/build_job/download/{id}", get(build_job_download))
+        .route("/build_machine/list", get(build_machine_list))
+        .route("/build_machine/save", post(build_machine_save))
+        .route("/build_machine/delete", post(build_machine_delete))
+        .route("/build_machine/test", post(build_machine_test))
+        .route("/build_machine/check_env", post(build_machine_check_env))
+        .route("/server_upgrade/list", get(server_upgrade_list))
+        .route("/server_upgrade/create", post(server_upgrade_create))
+        .route("/server_upgrade/detail/{id}", get(server_upgrade_detail))
+        .route("/server_upgrade/delete", post(server_upgrade_delete))
+        .route("/server_upgrade/next", get(server_upgrade_next))
+        .route("/server_upgrade/report", post(server_upgrade_report))
         .route("/smtp/current", get(smtp_current))
         .route("/smtp/save", post(smtp_save))
         .route("/smtp/test", post(smtp_test))
@@ -117,6 +146,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/oidc/save", post(oidc_save))
         .route("/ldap/current", get(ldap_current))
         .route("/ldap/save", post(ldap_save))
+        .route("/relay_server/list", get(relay_server_list))
+        .route("/relay_server/save", post(relay_server_save))
+        .route("/relay_server/delete", post(relay_server_delete))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let roles = crate::routes::roles::router()
@@ -2397,10 +2429,793 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
     if p.starts_with("role/") || p.starts_with("company/") || p.starts_with("department/") || p.starts_with("location/") {
         return Some(crate::perm::SETTINGS_MANAGE);
     }
+    // 品牌设置（白标）
+    if p.starts_with("branding/") { return Some(crate::perm::SETTINGS_MANAGE); }
+    // P5-1：源码包 / 构建任务 → settings.manage
+    if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("build_machine/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
+    // P5-2：中继管理 → settings.manage
+    if p.starts_with("relay_server/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // 地址簿/标签：归到 devices.edit
     if p.starts_with("address_book/") || p.starts_with("ab_collection/") || p.starts_with("ab_peers/")
         || p.starts_with("ab_") || p.starts_with("tag/") {
         return Some(crate::perm::DEVICES_EDIT);
     }
     None
+}
+
+
+// ---------- 品牌设置（白标） ----------
+
+async fn branding_current(State(st): State<AppState>) -> AResult {
+    let row: Option<(String, String, String, String, String, bool, String)> = sqlx::query_as(
+        "SELECT site_name, logo_data, favicon_data, primary_color, login_subtitle, show_subtitle, footer_text FROM branding_config ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(&st.pool)
+    .await?;
+    match row {
+        Some((site_name, logo_data, favicon_data, primary_color, login_subtitle, show_subtitle, footer_text)) => {
+            Ok(ok(json!({
+                "site_name": site_name, "logo_data": logo_data, "favicon_data": favicon_data,
+                "primary_color": primary_color, "login_subtitle": login_subtitle,
+                "show_subtitle": show_subtitle, "footer_text": footer_text,
+            })))
+        }
+        None => Ok(ok(json!({
+            "site_name": "", "logo_data": "", "favicon_data": "", "primary_color": "",
+            "login_subtitle": "", "show_subtitle": true, "footer_text": "",
+        }))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BrandingInput {
+    #[serde(default)] pub site_name: String,
+    #[serde(default)] pub logo_data: String,
+    #[serde(default)] pub favicon_data: String,
+    #[serde(default)] pub primary_color: String,
+    #[serde(default)] pub login_subtitle: String,
+    #[serde(default)] pub show_subtitle: Option<bool>,
+    #[serde(default)] pub footer_text: String,
+}
+
+async fn branding_save(State(st): State<AppState>, Json(f): Json<BrandingInput>) -> AResult {
+    // 限制 data URL 大小（logo/favicon 各 ≤ 512KB）
+    if f.logo_data.len() > 600_000 || f.favicon_data.len() > 600_000 {
+        return Err(AppError::bad("图片过大（logo/favicon 需 ≤ 512KB）"));
+    }
+    let show_sub = f.show_subtitle.unwrap_or(true);
+    // 验证 primary_color 形式（空 or #rgb/#rrggbb）
+    if !f.primary_color.is_empty()
+        && !(f.primary_color.starts_with('#') && (f.primary_color.len() == 4 || f.primary_color.len() == 7))
+    {
+        return Err(AppError::bad("primary_color 需为 #RGB 或 #RRGGBB"));
+    }
+    let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM branding_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool).await?;
+    match existing {
+        Some(id) => {
+            sqlx::query("UPDATE branding_config SET site_name=$1, logo_data=$2, favicon_data=$3, primary_color=$4, login_subtitle=$5, show_subtitle=$6, footer_text=$7, updated_at=now() WHERE id=$8")
+                .bind(&f.site_name).bind(&f.logo_data).bind(&f.favicon_data).bind(&f.primary_color)
+                .bind(&f.login_subtitle).bind(show_sub).bind(&f.footer_text).bind(id)
+                .execute(&st.pool).await?;
+        }
+        None => {
+            sqlx::query("INSERT INTO branding_config (site_name, logo_data, favicon_data, primary_color, login_subtitle, show_subtitle, footer_text) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+                .bind(&f.site_name).bind(&f.logo_data).bind(&f.favicon_data).bind(&f.primary_color)
+                .bind(&f.login_subtitle).bind(show_sub).bind(&f.footer_text)
+                .execute(&st.pool).await?;
+        }
+    }
+    Ok(ok("success"))
+}
+
+
+// ---------- P5-1 自定义客户端生成器（源码包 / 构建任务） ----------
+
+/// 数据目录根（与容器卷 /app/data 一致，可用 env 覆盖）
+fn p5_data_dir() -> String {
+    std::env::var("RD_DATA_DIR").unwrap_or_else(|_| "/app/data".to_string())
+}
+
+/// 源码包列表
+async fn source_pkg_list(
+    State(st): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> AResult {
+    let kind = q.get("kind").cloned().unwrap_or_default();
+    let rows = if kind.is_empty() {
+        sqlx::query(
+            "SELECT id, kind, version, filename, sha256, size_bytes, path, is_active, created_at FROM source_packages ORDER BY id DESC",
+        ).fetch_all(&st.pool).await?
+    } else {
+        sqlx::query(
+            "SELECT id, kind, version, filename, sha256, size_bytes, path, is_active, created_at FROM source_packages WHERE kind = $1 ORDER BY id DESC",
+        ).bind(&kind).fetch_all(&st.pool).await?
+    };
+    use sqlx::Row;
+    let list: Vec<Value> = rows.iter().map(|r| {
+        json!({
+            "id": r.get::<i64, _>("id"),
+            "kind": r.get::<String, _>("kind"),
+            "version": r.get::<String, _>("version"),
+            "filename": r.get::<String, _>("filename"),
+            "sha256": r.get::<String, _>("sha256"),
+            "size_bytes": r.get::<i64, _>("size_bytes"),
+            "is_active": r.get::<bool, _>("is_active"),
+            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        })
+    }).collect();
+    Ok(ok(json!({ "list": list, "total": list.len() })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SourcePkgUpload {
+    #[serde(default)] pub kind: String,     // client | server
+    #[serde(default)] pub version: String,
+    #[serde(default)] pub filename: String,
+    #[serde(default)] pub data_base64: String,
+}
+
+/// 上传源码包（JSON + base64）
+async fn source_pkg_upload(State(st): State<AppState>, Json(f): Json<SourcePkgUpload>) -> AResult {
+    let kind = if f.kind.is_empty() { "client".to_string() } else { f.kind.clone() };
+    if kind != "client" && kind != "server" && kind != "api_bin" {
+        return Err(AppError::bad("kind must be client, server or api_bin"));
+    }
+    if f.data_base64.is_empty() {
+        return Err(AppError::bad("data_base64 is empty"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(f.data_base64.as_bytes())
+        .map_err(|e| AppError::bad(format!("base64 decode failed: {e}")))?;
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let fname = if f.filename.is_empty() { format!("{kind}.tar.gz") } else { f.filename.clone() };
+
+    // 先插入拿 id
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO source_packages (kind, version, filename, sha256, size_bytes, path) VALUES ($1,$2,$3,$4,$5,'') RETURNING id",
+    )
+    .bind(&kind).bind(&f.version).bind(&fname).bind(&sha).bind(bytes.len() as i64)
+    .fetch_one(&st.pool).await?;
+
+    // 落盘 /app/data/srcpkgs/<id>/<filename>
+    let dir = format!("{}/srcpkgs/{}", p5_data_dir(), id);
+    tokio::fs::create_dir_all(&dir).await.ok();
+    // 文件名去掉路径分隔符，避免穿越
+    let safe_name: String = fname.chars().map(|c| if c == '/' || c == '\\' { '_' } else { c }).collect();
+    let path = format!("{dir}/{safe_name}");
+    tokio::fs::write(&path, &bytes).await.map_err(|e| AppError::internal(format!("write failed: {e}")))?;
+
+    sqlx::query("UPDATE source_packages SET path = $1 WHERE id = $2")
+        .bind(&path).bind(id).execute(&st.pool).await?;
+
+    // api_bin：上传的是 api 可执行文件（不是源码包），必须校验能跑，否则回滚删除
+    if kind == "api_bin" {
+        if let Err(msg) = validate_api_binary(&path).await {
+            let _ = tokio::fs::remove_file(&path).await;
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            let _ = sqlx::query("DELETE FROM source_packages WHERE id = $1").bind(id).execute(&st.pool).await;
+            return Err(AppError::bad(format!("二进制校验失败：{msg}")));
+        }
+    }
+
+    Ok(ok(json!({ "id": id, "kind": kind, "version": f.version, "filename": safe_name, "sha256": sha, "size_bytes": bytes.len() })))
+}
+
+/// 校验上传的 api 可执行文件：ELF 头 + x86-64 + 真正跑一次 --version
+async fn validate_api_binary(path: &str) -> Result<(), String> {
+    let data = tokio::fs::read(path).await.map_err(|e| format!("读取失败: {e}"))?;
+    if data.len() < 64 {
+        return Err(format!("文件太小（{} 字节），不是可执行文件", data.len()));
+    }
+    if &data[0..4] != b"\x7fELF" {
+        return Err("不是 ELF 可执行文件（缺少 \x7fELF 魔数）".to_string());
+    }
+    // e_machine 偏移 18，2 字节小端；0x3e = x86-64
+    let machine = u16::from_le_bytes([data[18], data[19]]);
+    if machine != 0x3e {
+        return Err(format!("架构不匹配：ELF machine=0x{machine:02x}，需要 x86-64(0x3e)"));
+    }
+    // 可执行权限
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path).map_err(|e| format!("stat 失败: {e}"))?;
+    let mut perm = meta.permissions();
+    perm.set_mode(perm.mode() | 0o755);
+    std::fs::set_permissions(path, perm).map_err(|e| format!("chmod 失败: {e}"))?;
+    // 真正跑一次能加载（这个二进制没有 --version，会要求 DATABASE_URL）。
+    // 判据：能启动 = 依赖库齐全。只要不是「无法执行 / 段错误 / 缺动态库」就算过。
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        tokio::process::Command::new(path)
+            .arg("--version")
+            .env("DATABASE_URL", "postgres://x:x@127.0.0.1:1/x")
+            .output(),
+    ).await;
+    match out {
+        Err(_) => Err("执行超时（15s）——可能卡在启动/连接".to_string()),
+        Ok(Err(e)) => Err(format!("无法执行（可能缺依赖库）: {e}")),
+        Ok(Ok(o)) => {
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            let low = stderr.to_lowercase();
+            // 动态链接器报错 → 不能加载
+            if low.contains("error while loading shared libraries") || low.contains("not found") {
+                return Err(format!("缺动态库: {}", stderr.lines().next().unwrap_or("")));
+            }
+            // 段错误/非法指令
+            if o.status.code() == Some(139) || o.status.code() == Some(132) {
+                return Err("二进制崩溃（段错误/非法指令）".to_string());
+            }
+            Ok(())
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IdReq {
+    pub id: i64,
+}
+
+/// 设为当前使用（同 kind 只能有一个 active）
+async fn source_pkg_activate(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM source_packages WHERE id = $1")
+        .bind(f.id).fetch_optional(&st.pool).await?;
+    let kind = kind.ok_or_else(|| AppError::not_found("source package not found"))?;
+    sqlx::query("UPDATE source_packages SET is_active = false WHERE kind = $1")
+        .bind(&kind).execute(&st.pool).await?;
+    sqlx::query("UPDATE source_packages SET is_active = true WHERE id = $1")
+        .bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id, "is_active": true })))
+}
+
+async fn source_pkg_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    let path: Option<String> = sqlx::query_scalar("SELECT path FROM source_packages WHERE id = $1")
+        .bind(f.id).fetch_optional(&st.pool).await?;
+    if let Some(p) = path {
+        if !p.is_empty() { let _ = tokio::fs::remove_file(&p).await; }
+    }
+    sqlx::query("DELETE FROM source_packages WHERE id = $1")
+        .bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id })))
+}
+
+/// 取当前服务器配置作为模板（host/key/api/relay）
+async fn custom_client_template(State(st): State<AppState>) -> AResult {
+    let cfg = &st.cfg;
+    Ok(ok(json!({
+        "host": cfg.id_server,
+        "key": cfg.key,
+        "api_server": cfg.api_server,
+        "relay_server": cfg.relay_server,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GenCfg {
+    #[serde(default)] pub host: String,
+    #[serde(default)] pub key: String,
+    #[serde(default)] pub api_server: String,
+    #[serde(default)] pub relay_server: String,
+}
+
+/// 生成配置字符串（客户端可导入的 custom-config 文本）
+async fn custom_client_generate(State(st): State<AppState>, Json(f): Json<GenCfg>) -> AResult {
+    let cfg = &st.cfg;
+    let host = if f.host.is_empty() { cfg.id_server.clone() } else { f.host.clone() };
+    let key = if f.key.is_empty() { cfg.key.clone() } else { f.key.clone() };
+    let api = if f.api_server.is_empty() { cfg.api_server.clone() } else { f.api_server.clone() };
+    let relay = if f.relay_server.is_empty() { cfg.relay_server.clone() } else { f.relay_server.clone() };
+    let text = format!("host={host}\nkey={key}\napi={api}\nrelay={relay}\n");
+    Ok(ok(json!({ "config_string": text })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BuildJobCreate {
+    #[serde(default)] pub builder: String,
+    #[serde(default)] pub brand_name: String,
+    #[serde(default)] pub brand_icon: String,
+    #[serde(default)] pub platform: String,
+    #[serde(default)] pub host: String,
+    #[serde(default)] pub key: String,
+    #[serde(default)] pub api_server: String,
+    #[serde(default)] pub relay_server: String,
+    #[serde(default)] pub source_pkg_id: i64,
+}
+
+/// 创建构建任务
+async fn build_job_create(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<BuildJobCreate>) -> AResult {
+    let uid = crate::routes::bearer(&headers)
+        .and_then(|t| crate::routes::verify_jwt(&st, &t).ok())
+        .unwrap_or(0);
+    let cfg = &st.cfg;
+    let platform = if f.platform.is_empty() { "windows".to_string() } else { f.platform.clone() };
+    let host = if f.host.is_empty() { cfg.id_server.clone() } else { f.host.clone() };
+    let key = if f.key.is_empty() { cfg.key.clone() } else { f.key.clone() };
+    let api = if f.api_server.is_empty() { cfg.api_server.clone() } else { f.api_server.clone() };
+    let relay = if f.relay_server.is_empty() { cfg.relay_server.clone() } else { f.relay_server.clone() };
+    let builder = match f.builder.as_str() {
+        "github" | "github_actions" | "actions" => "github".to_string(),
+        "local" | "" => "local".to_string(),
+        other => other.to_string(),
+    };
+
+    // 自动选当前 active 的 client 源码包
+    let mut pkg_id = f.source_pkg_id;
+    if pkg_id <= 0 {
+        pkg_id = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM source_packages WHERE kind='client' AND is_active = true ORDER BY id DESC LIMIT 1",
+        ).fetch_optional(&st.pool).await?.unwrap_or(0);
+    }
+
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO build_jobs (brand_name, brand_icon, platform, host, key, api_server, relay_server, source_pkg_id, status, created_by, builder) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$10) RETURNING id",
+    )
+    .bind(&f.brand_name).bind(&f.brand_icon).bind(&platform).bind(&host).bind(&key).bind(&api).bind(&relay).bind(pkg_id).bind(uid).bind(&builder)
+    .fetch_one(&st.pool).await?;
+
+    Ok(ok(json!({ "id": id, "status": "queued", "platform": platform, "source_pkg_id": pkg_id, "builder": builder })))
+}
+
+/// 构建任务列表
+async fn build_job_list(
+    State(st): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> AResult {
+    let (page_no, page_size) = pagination(&q);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM build_jobs").fetch_one(&st.pool).await?;
+    let rows = sqlx::query(
+        "SELECT id, brand_name, platform, builder, status, progress, message, artifact_name, artifact_size, artifacts_json, created_at, updated_at FROM build_jobs ORDER BY id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(page_size).bind((page_no - 1) * page_size)
+    .fetch_all(&st.pool).await?;
+    use sqlx::Row;
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "brand_name": r.get::<String, _>("brand_name"),
+        "platform": r.get::<String, _>("platform"),
+        "builder": r.get::<String, _>("builder"),
+        "status": r.get::<String, _>("status"),
+        "progress": r.get::<i32, _>("progress"),
+        "message": r.get::<String, _>("message"),
+        "artifact_name": r.get::<String, _>("artifact_name"),
+        "artifact_size": r.get::<i64, _>("artifact_size"),
+        "artifacts": parse_artifacts_json(&r.get::<String, _>("artifacts_json")),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })).collect();
+    Ok(ok(page(list, total, page_no, page_size)))
+}
+
+/// 构建任务详情
+async fn build_job_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    let row = sqlx::query(
+        "SELECT id, brand_name, platform, host, api_server, relay_server, builder, status, progress, message, log, artifact_name, artifact_size, artifacts_json, created_at, updated_at FROM build_jobs WHERE id = $1",
+    ).bind(id).fetch_optional(&st.pool).await?
+    .ok_or_else(|| AppError::not_found("build job not found"))?;
+    use sqlx::Row;
+    Ok(ok(json!({
+        "id": row.get::<i64, _>("id"),
+        "brand_name": row.get::<String, _>("brand_name"),
+        "platform": row.get::<String, _>("platform"),
+        "host": row.get::<String, _>("host"),
+        "api_server": row.get::<String, _>("api_server"),
+        "relay_server": row.get::<String, _>("relay_server"),
+        "builder": row.get::<String, _>("builder"),
+        "status": row.get::<String, _>("status"),
+        "progress": row.get::<i32, _>("progress"),
+        "message": row.get::<String, _>("message"),
+        "log": row.get::<String, _>("log"),
+        "artifact_name": row.get::<String, _>("artifact_name"),
+        "artifact_size": row.get::<i64, _>("artifact_size"),
+        "artifacts": parse_artifacts_json(&row.get::<String, _>("artifacts_json")),
+        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })))
+}
+
+async fn build_job_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    let path: Option<String> = sqlx::query_scalar("SELECT artifact_path FROM build_jobs WHERE id = $1")
+        .bind(f.id).fetch_optional(&st.pool).await?;
+    if let Some(p) = path { if !p.is_empty() { let _ = tokio::fs::remove_file(&p).await; } }
+    // 多产物：删 artifacts_json 里所有文件
+    let aj: Option<String> = sqlx::query_scalar("SELECT artifacts_json FROM build_jobs WHERE id = $1")
+        .bind(f.id).fetch_optional(&st.pool).await?;
+    if let Some(a) = aj {
+        if let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&a) {
+            for it in v { if let Some(p) = it.get("path").and_then(|x| x.as_str()) { if !p.is_empty() { let _ = tokio::fs::remove_file(p).await; } } }
+        }
+    }
+    sqlx::query("DELETE FROM build_jobs WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id })))
+}
+
+fn parse_artifacts_json(s: &str) -> serde_json::Value {
+    if s.trim().is_empty() { return json!([]); }
+    match serde_json::from_str::<serde_json::Value>(s) {
+        Ok(v) if v.is_array() => v,
+        _ => json!([]),
+    }
+}
+
+/// 下载产物
+async fn build_job_download(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT artifact_path, artifact_name, artifacts_json FROM build_jobs WHERE id = $1",
+    ).bind(id).fetch_optional(&st.pool).await.ok().flatten();
+    let (mut path, mut name, aj) = match row { Some(x) => x, None => return (StatusCode::NOT_FOUND, "job not found").into_response() };
+    // 如果指定了 ?name= 就在多产物里找
+    if let Some(want) = q.get("name") {
+        if let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(&aj) {
+            if let Some(it) = v.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(want.as_str())) {
+                if let Some(p) = it.get("path").and_then(|x| x.as_str()) { path = p.to_string(); }
+                if let Some(n) = it.get("name").and_then(|x| x.as_str()) { name = n.to_string(); }
+            }
+        }
+    }
+    if path.is_empty() {
+        return (StatusCode::NOT_FOUND, "artifact not ready").into_response();
+    }
+    match tokio::fs::read(&path).await {
+        Ok(data) => {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+            let disp = format!("attachment; filename=\"{}\"", name.replace('"', ""));
+            headers.insert(axum::http::header::CONTENT_DISPOSITION, disp.parse().unwrap_or("attachment".parse().unwrap()));
+            (StatusCode::OK, headers, data).into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "artifact file missing").into_response(),
+    }
+}
+
+// ==================== P5-1 构建机配置（本地自建 SSH） ====================
+
+#[derive(serde::Deserialize)]
+pub struct MachineReq {
+    #[serde(default)] pub id: i64,
+    #[serde(default)] pub name: String,
+    #[serde(default)] pub kind: String,
+    #[serde(default)] pub host: String,
+    #[serde(default)] pub port: i32,
+    #[serde(default)] pub username: String,
+    #[serde(default)] pub password: String,
+    #[serde(default)] pub enabled: Option<bool>,
+}
+
+/// 构建机列表
+async fn build_machine_list(State(st): State<AppState>) -> AResult {
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "SELECT id, name, kind, host, port, username, enabled, is_active, last_check, last_check_at, created_at FROM build_machines ORDER BY id ASC",
+    ).fetch_all(&st.pool).await?;
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "name": r.get::<String, _>("name"),
+        "kind": r.get::<String, _>("kind"),
+        "host": r.get::<String, _>("host"),
+        "port": r.get::<i32, _>("port"),
+        "username": r.get::<String, _>("username"),
+        "enabled": r.get::<bool, _>("enabled"),
+        "is_active": r.get::<bool, _>("is_active"),
+        "last_check": r.get::<String, _>("last_check"),
+        "last_check_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_check_at"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+    })).collect();
+    Ok(ok(json!({ "list": list, "total": list.len() })))
+}
+
+/// 保存构建机（新增/更新）
+async fn build_machine_save(State(st): State<AppState>, Json(f): Json<MachineReq>) -> AResult {
+    let kind = if f.kind.is_empty() { "windows".to_string() } else { f.kind.clone() };
+    let port = if f.port <= 0 { 22 } else { f.port };
+    let enabled = f.enabled.unwrap_or(true);
+    if f.id > 0 {
+        let pwd = crate::crypto::encrypt_password(&f.password);
+        sqlx::query(
+            "UPDATE build_machines SET name=$1, kind=$2, host=$3, port=$4, username=$5, password=CASE WHEN $6='' THEN password ELSE $6 END, enabled=$7, updated_at=now() WHERE id=$8",
+        ).bind(&f.name).bind(&kind).bind(&f.host).bind(port).bind(&f.username).bind(&pwd).bind(enabled).bind(f.id)
+        .execute(&st.pool).await?;
+        Ok(ok(json!({ "id": f.id })))
+    } else {
+        let pwd = crate::crypto::encrypt_password(&f.password);
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO build_machines (name, kind, host, port, username, password, enabled) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+        ).bind(&f.name).bind(&kind).bind(&f.host).bind(port).bind(&f.username).bind(&pwd).bind(enabled)
+        .fetch_one(&st.pool).await?;
+        Ok(ok(json!({ "id": id })))
+    }
+}
+
+/// 删除构建机
+async fn build_machine_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    sqlx::query("DELETE FROM build_machines WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id })))
+}
+
+/// 测试连接（SSH 到构建机）
+async fn build_machine_test(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT host, port, username, password FROM build_machines WHERE id = $1",
+    ).bind(f.id).fetch_optional(&st.pool).await?
+    .ok_or_else(|| AppError::not_found("build machine not found"))?;
+    let conn = crate::ssh_exec::MachineConn {
+        host: row.get("host"), port: row.get("port"),
+        username: row.get("username"), password: crate::crypto::decrypt_password(&row.get::<String, _>("password")),
+    };
+    match crate::ssh_exec::test_conn(&conn).await {
+        Ok(msg) => {
+            sqlx::query("UPDATE build_machines SET last_check=$1, last_check_at=now() WHERE id=$2")
+                .bind(&msg).bind(f.id).execute(&st.pool).await?;
+            Ok(ok(json!({ "ok": true, "message": msg })))
+        }
+        Err(e) => {
+            sqlx::query("UPDATE build_machines SET last_check=$1, last_check_at=now() WHERE id=$2")
+                .bind(&e).bind(f.id).execute(&st.pool).await?;
+            Ok(ok(json!({ "ok": false, "message": e })))
+        }
+    }
+}
+
+/// 环境自检（探测 flutter/rustc/cargo/cl）
+async fn build_machine_check_env(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT host, port, username, password, kind FROM build_machines WHERE id = $1",
+    ).bind(f.id).fetch_optional(&st.pool).await?
+    .ok_or_else(|| AppError::not_found("build machine not found"))?;
+    let conn = crate::ssh_exec::MachineConn {
+        host: row.get("host"), port: row.get("port"),
+        username: row.get("username"), password: crate::crypto::decrypt_password(&row.get::<String, _>("password")),
+    };
+    let kind: String = row.get("kind");
+    match crate::ssh_exec::check_env(&conn, &kind).await {
+        Ok(txt) => Ok(ok(json!({ "ok": true, "detail": txt }))),
+        Err(e) => Ok(ok(json!({ "ok": false, "detail": e }))),
+    }
+}
+
+// ==================== P5-1 服务端升级（hbbs / api） ====================
+
+#[derive(serde::Deserialize)]
+pub struct UpgradeReq {
+    #[serde(default)] pub kind: String,           // hbbs | api
+    #[serde(default)] pub source_pkg_id: i64,     // 0 = 用 active server 包
+    #[serde(default)] pub version: String,
+}
+
+/// 升级任务列表（含当前部署版本）
+async fn server_upgrade_list(
+    State(st): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> AResult {
+    use sqlx::Row;
+    let kind = q.get("kind").cloned().unwrap_or_default();
+    let rows = if kind.is_empty() {
+        sqlx::query("SELECT id, kind, source_pkg_id, version, image_tag, status, progress, message, created_at, updated_at FROM server_upgrades ORDER BY id DESC LIMIT 50")
+            .fetch_all(&st.pool).await?
+    } else {
+        sqlx::query("SELECT id, kind, source_pkg_id, version, image_tag, status, progress, message, created_at, updated_at FROM server_upgrades WHERE kind=$1 ORDER BY id DESC LIMIT 50")
+            .bind(&kind).fetch_all(&st.pool).await?
+    };
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "kind": r.get::<String, _>("kind"),
+        "source_pkg_id": r.get::<i64, _>("source_pkg_id"),
+        "version": r.get::<String, _>("version"),
+        "image_tag": r.get::<String, _>("image_tag"),
+        "status": r.get::<String, _>("status"),
+        "progress": r.get::<i32, _>("progress"),
+        "message": r.get::<String, _>("message"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })).collect();
+
+    let dep: Vec<Value> = sqlx::query("SELECT kind, version, image, updated_at FROM deployed_versions")
+        .fetch_all(&st.pool).await.unwrap_or_default()
+        .iter().map(|r| json!({
+            "kind": r.get::<String, _>("kind"),
+            "version": r.get::<String, _>("version"),
+            "image": r.get::<String, _>("image"),
+            "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+        })).collect();
+
+    Ok(ok(json!({ "list": list, "deployed": dep })))
+}
+
+/// 创建升级任务
+async fn server_upgrade_create(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<UpgradeReq>) -> AResult {
+    let uid = crate::routes::bearer(&headers)
+        .and_then(|t| crate::routes::verify_jwt(&st, &t).ok())
+        .unwrap_or(0);
+    let kind = if f.kind.is_empty() { "hbbs".to_string() } else { f.kind.clone() };
+    if kind != "hbbs" && kind != "api" {
+        return Err(AppError::not_found("kind must be hbbs or api"));
+    }
+    let mut pkg_id = f.source_pkg_id;
+    let mut ver = f.version.clone();
+    if kind == "hbbs" && pkg_id <= 0 {
+        pkg_id = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM source_packages WHERE kind='server' AND is_active=true ORDER BY id DESC LIMIT 1",
+        ).fetch_optional(&st.pool).await?.unwrap_or(0);
+    }
+    if ver.is_empty() && pkg_id > 0 {
+        ver = sqlx::query_scalar::<_, String>("SELECT version FROM source_packages WHERE id=$1")
+            .bind(pkg_id).fetch_optional(&st.pool).await?.unwrap_or_default();
+    }
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO server_upgrades (kind, source_pkg_id, version, status, created_by) VALUES ($1,$2,$3,'queued',$4) RETURNING id",
+    ).bind(&kind).bind(pkg_id).bind(&ver).bind(uid).fetch_one(&st.pool).await?;
+    Ok(ok(json!({ "id": id, "kind": kind, "status": "queued", "source_pkg_id": pkg_id, "version": ver })))
+}
+
+/// 升级任务详情
+async fn server_upgrade_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT id, kind, source_pkg_id, version, image_tag, status, progress, message, log, created_at, updated_at FROM server_upgrades WHERE id=$1",
+    ).bind(id).fetch_optional(&st.pool).await?
+    .ok_or_else(|| AppError::not_found("upgrade job not found"))?;
+    Ok(ok(json!({
+        "id": row.get::<i64, _>("id"),
+        "kind": row.get::<String, _>("kind"),
+        "source_pkg_id": row.get::<i64, _>("source_pkg_id"),
+        "version": row.get::<String, _>("version"),
+        "image_tag": row.get::<String, _>("image_tag"),
+        "status": row.get::<String, _>("status"),
+        "progress": row.get::<i32, _>("progress"),
+        "message": row.get::<String, _>("message"),
+        "log": row.get::<String, _>("log"),
+        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })))
+}
+
+/// 删除升级任务
+async fn server_upgrade_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    sqlx::query("DELETE FROM server_upgrades WHERE id=$1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id })))
+}
+
+// ==================== 131 升级执行器（agent）用的接口 ====================
+
+/// 取一个 queued 的升级任务，并置为 running（131 的 agent 轮询用）
+async fn server_upgrade_next(State(st): State<AppState>) -> AResult {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT id, kind, source_pkg_id, version FROM server_upgrades WHERE status='queued' ORDER BY id ASC LIMIT 1",
+    ).fetch_optional(&st.pool).await?;
+    let Some(row) = row else { return Ok(ok(json!({ "job": null }))); };
+    let id: i64 = row.get("id");
+    // 抢占：只有 status 还是 queued 才能置 running（防并发）
+    let n = sqlx::query("UPDATE server_upgrades SET status='running', progress=5, message='已分配执行器', updated_at=now() WHERE id=$1 AND status='queued'")
+        .bind(id).execute(&st.pool).await?.rows_affected();
+    if n == 0 { return Ok(ok(json!({ "job": null }))); }
+    Ok(ok(json!({ "job": {
+        "id": id,
+        "kind": row.get::<String, _>("kind"),
+        "source_pkg_id": row.get::<i64, _>("source_pkg_id"),
+        "version": row.get::<String, _>("version"),
+    }})))
+}
+
+#[derive(serde::Deserialize)]
+pub struct UpgradeReport {
+    #[serde(default)] pub id: i64,
+    #[serde(default)] pub status: String,     // running | success | failed
+    #[serde(default)] pub progress: i32,
+    #[serde(default)] pub message: String,
+    #[serde(default)] pub log: String,
+    #[serde(default)] pub image_tag: String,
+}
+
+/// 上报升级进度/结果
+async fn server_upgrade_report(State(st): State<AppState>, Json(f): Json<UpgradeReport>) -> AResult {
+    let status = if f.status.is_empty() { "running".to_string() } else { f.status.clone() };
+    if !["running", "success", "failed"].contains(&status.as_str()) {
+        return Err(AppError::not_found("bad status"));
+    }
+    sqlx::query(
+        "UPDATE server_upgrades SET status=$1, progress=$2, message=$3, log=$4, image_tag=CASE WHEN $5='' THEN image_tag ELSE $5 END, updated_at=now() WHERE id=$6",
+    ).bind(&status).bind(f.progress).bind(&f.message).bind(&f.log).bind(&f.image_tag).bind(f.id)
+    .execute(&st.pool).await?;
+    // 成功：记到 deployed_versions
+    if status == "success" && f.id > 0 {
+        let row: Option<(String, String)> = sqlx::query_as("SELECT kind, image_tag FROM server_upgrades WHERE id=$1")
+            .bind(f.id).fetch_optional(&st.pool).await.ok().flatten();
+        if let Some((kind, tag)) = row {
+            let _ = sqlx::query(
+                "INSERT INTO deployed_versions (kind, version, image, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (kind) DO UPDATE SET version=EXCLUDED.version, image=EXCLUDED.image, updated_at=now()",
+            ).bind(&kind).bind(&f.message).bind(&tag).execute(&st.pool).await;
+        }
+    }
+    Ok(ok(json!({ "id": f.id, "status": status })))
+}
+
+/// 下载源码包（给 131 升级执行器用）
+async fn source_pkg_download(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT path, filename FROM source_packages WHERE id = $1",
+    ).bind(id).fetch_optional(&st.pool).await.ok().flatten();
+    let (path, name) = match row { Some(x) => x, None => return (StatusCode::NOT_FOUND, "pkg not found").into_response() };
+    if path.is_empty() { return (StatusCode::NOT_FOUND, "pkg path empty").into_response(); }
+    match tokio::fs::read(&path).await {
+        Ok(data) => {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(axum::http::header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+            let disp = format!("attachment; filename=\"{}\"", name.replace('"', ""));
+            headers.insert(axum::http::header::CONTENT_DISPOSITION, disp.parse().unwrap_or("attachment".parse().unwrap()));
+            (StatusCode::OK, headers, data).into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "pkg file missing").into_response(),
+    }
+}
+
+// ---------- P5-2a 多中继管理（relay_servers） ----------
+
+#[derive(serde::Deserialize)]
+pub struct RelayServerReq {
+    #[serde(default)] pub id: i64,
+    #[serde(default)] pub host: String,
+    #[serde(default)] pub port: i32,
+    #[serde(default)] pub region: String,
+    #[serde(default)] pub weight: i32,
+    #[serde(default)] pub remark: String,
+    #[serde(default)] pub enabled: Option<bool>,
+}
+
+/// 中继服务器列表
+async fn relay_server_list(State(st): State<AppState>) -> AResult {
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "SELECT id, host, port, region, enabled, weight, remark, created_at, updated_at FROM relay_servers ORDER BY id ASC",
+    ).fetch_all(&st.pool).await?;
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "host": r.get::<String, _>("host"),
+        "port": r.get::<i32, _>("port"),
+        "region": r.get::<String, _>("region"),
+        "enabled": r.get::<bool, _>("enabled"),
+        "weight": r.get::<i32, _>("weight"),
+        "remark": r.get::<String, _>("remark"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })).collect();
+    Ok(ok(json!({ "list": list, "total": list.len() })))
+}
+
+/// 保存中继（新增/更新）
+async fn relay_server_save(State(st): State<AppState>, Json(f): Json<RelayServerReq>) -> AResult {
+    if f.host.trim().is_empty() {
+        return Err(AppError::bad("host 不能为空"));
+    }
+    let port = if f.port <= 0 { 21117 } else { f.port };
+    let weight = if f.weight <= 0 { 100 } else { f.weight };
+    let enabled = f.enabled.unwrap_or(true);
+    if f.id > 0 {
+        sqlx::query(
+            "UPDATE relay_servers SET host=$1, port=$2, region=$3, enabled=$4, weight=$5, remark=$6, updated_at=now() WHERE id=$7",
+        ).bind(&f.host).bind(port).bind(&f.region).bind(enabled).bind(weight).bind(&f.remark).bind(f.id)
+        .execute(&st.pool).await?;
+        Ok(ok(json!({ "id": f.id })))
+    } else {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO relay_servers (host, port, region, enabled, weight, remark) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+        ).bind(&f.host).bind(port).bind(&f.region).bind(enabled).bind(weight).bind(&f.remark)
+        .fetch_one(&st.pool).await?;
+        Ok(ok(json!({ "id": id })))
+    }
+}
+
+/// 删除中继
+async fn relay_server_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
+    sqlx::query("DELETE FROM relay_servers WHERE id = $1").bind(f.id).execute(&st.pool).await?;
+    Ok(ok(json!({ "id": f.id })))
 }

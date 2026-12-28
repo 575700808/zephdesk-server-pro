@@ -2,9 +2,11 @@ import React from "react";
 import { ThemeProvider } from "./theme";
 import { I18nProvider } from "./i18n";
 import { getToken } from "./services/api";
+import { loadBranding } from "./services/branding";
 import { history } from "@umijs/max";
 
 export async function getInitialState() {
+  loadBranding();
   return { token: getToken() };
 }
 

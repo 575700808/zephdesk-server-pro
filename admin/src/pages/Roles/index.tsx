@@ -118,20 +118,28 @@ export default function RolesPage() {
             <Input placeholder="例如：运维管理员" />
           </Form.Item>
           <Text type="secondary">勾选权限位（权限位是「资源.动作」；可后续随时调整）</Text>
-          {PERM_GROUPS.map(g => (
-            <div key={g.title} style={{ marginTop: 12 }}>
-              <Divider style={{ margin: "8px 0" }} orientation="left" plain>{g.title}</Divider>
-              <Form.Item name="perms" style={{ marginBottom: 0 }}>
-                <Checkbox.Group>
+          {/* 部门管理员预设：有 devices.view（全局查看）但无 super_admin → 自动按部门范围过滤地址簿 */}
+          <Button size="small" style={{ marginTop: 8 }}
+            onClick={() => form.setFieldsValue({ perms: [
+              "devices.view", "devices.view.self", "users.view", "groups.view",
+              "logs.view", "self.password", "self.2fa", "self.profile", "apikey.manage",
+            ] })}
+          >一键填入「部门管理员」权限</Button>
+          {/* 必须只用一个 Form.Item 包全部 checkbox（多个同名 Form.Item 会互相覆盖） */}
+          <Form.Item name="perms" style={{ marginBottom: 0 }}>
+            <Checkbox.Group>
+              {PERM_GROUPS.map(g => (
+                <div key={g.title} style={{ marginTop: 12 }}>
+                  <Divider style={{ margin: "8px 0" }} orientation="left" plain>{g.title}</Divider>
                   <Space direction="vertical" size={4}>
                     {g.keys.map(k => (
                       <Checkbox key={k.key} value={k.key}>{k.label} <Text type="secondary" style={{ fontSize: 11 }}>({k.key})</Text></Checkbox>
                     ))}
                   </Space>
-                </Checkbox.Group>
-              </Form.Item>
-            </div>
-          ))}
+                </div>
+              ))}
+            </Checkbox.Group>
+          </Form.Item>
         </Form>
       </Modal>
     </div>

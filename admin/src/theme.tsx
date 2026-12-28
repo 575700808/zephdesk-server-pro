@@ -25,6 +25,14 @@ function systemPrefersDark(): boolean {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  // 品牌主色（从 /api/branding 读；变了会更新 antd 的 colorPrimary）
+  const [brandColor, setBrandColor] = useState<string>("");
+  useEffect(() => {
+    fetch("/api/branding").then(r => r.json()).then(j => {
+      if (j && j.code === 0 && j.data && j.data.primary_color) setBrandColor(j.data.primary_color);
+    }).catch(() => {});
+  }, []);
+
   const [mode, setModeState] = useState<ThemeMode>(() => {
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
     if (saved === "light" || saved === "dark" || saved === "system") return saved;
@@ -58,7 +66,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [resolved, setMode]);
 
   useEffect(() => {
-    document.body.style.background = resolved === "dark" ? "#141414" : "#f5f7fa";
+    document.body.style.background = resolved === "dark" ? "#121a22" : "#f5f7fa";
+    document.documentElement.classList.toggle("zd-dark", resolved === "dark");
+    document.body.classList.toggle("zd-dark-scroll", resolved === "dark");
   }, [resolved]);
 
   const ctx = useMemo<ThemeCtx>(() => ({ mode, resolved, setMode, toggle }), [mode, resolved, setMode, toggle]);
@@ -73,9 +83,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
           token: {
             borderRadius: 6,
-            colorPrimary: "#1677ff",
+            colorPrimary: brandColor || "#1677ff",
             ...(isDark
-              ? { colorBgLayout: "#141414", colorBgContainer: "#1f1f1f", colorBorderSecondary: "#303030" }
+              ? { colorBgLayout: "#121a22", colorBgContainer: "#1a2430", colorBorderSecondary: "#263445" }
               : { colorBgLayout: "#f5f7fa", colorBorderSecondary: "#f0f0f0" }),
           },
         }}

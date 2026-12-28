@@ -10,6 +10,10 @@ const { Header, Sider, Content } = Layout;
 
 export default function UserLayout() {
   const { t } = useI18n();
+  const [branding, setBranding] = React.useState<any>(null);
+  React.useEffect(() => {
+    fetch("/api/branding").then(r => r.json()).then(j => { if (j && j.code === 0 && j.data) setBranding(j.data); }).catch(() => {});
+  }, []);
   const { mode, resolved, setMode } = useThemeMode();
   const dark = resolved === "dark";
   const navigate = useNavigate();
@@ -33,11 +37,11 @@ export default function UserLayout() {
 
   return (
     <Layout style={{ minHeight: "100vh", background: dark ? "#141414" : "#f5f7fa" }}>
-      <Header style={{ background: dark ? "#0d0f12" : "#fff", padding: "0 16px", display: "flex", alignItems: "center", height: 56, lineHeight: "56px", position: "sticky", top: 0, zIndex: 100 }}>
+      <Header style={{ background: dark ? "#1f1f1f" : "#fff", padding: "0 16px", display: "flex", alignItems: "center", height: 56, lineHeight: "56px", position: "sticky", top: 0, zIndex: 100 }}>
         {isMobile && <Button type="text" style={{ color: dark ? "#fff" : "#141414", marginRight: 4 }} icon={<MenuUnfoldOutlined />} onClick={() => setDrawerOpen(true)} />}
         <div style={{ display: "flex", alignItems: "center", gap: 10, color: dark ? "#fff" : "#141414", fontWeight: 700, fontSize: 15 }}>
-          <div style={{ width: 26, height: 26, borderRadius: 6, background: "#1677ff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>RD</div>
-          <span>{!isMobile && "ZephDesk 用户中心"}</span>
+          <img src={branding?.logo_data || "/console/zephdesk_logo_32.png"} alt={branding?.site_name || "ZephDesk"} style={{ width: 26, height: 26, borderRadius: 6, display: "block" }} />
+          <span>{!isMobile && (branding?.site_name || "ZephDesk Console")}</span>
         </div>
         <div style={{ flex: 1 }} />
         <Space size={12}>
@@ -48,7 +52,7 @@ export default function UserLayout() {
       </Header>
       <Layout>
         {!isMobile && (
-          <Sider width={200} theme={dark ? "dark" : "light"} style={{ background: dark ? "#0d0f12" : "#fff" }}>
+          <Sider width={200} theme={dark ? "dark" : "light"} style={{ background: dark ? "#1f1f1f" : "#fff" }}>
             <Menu mode="inline" theme={dark ? "dark" : "light"} selectedKeys={[location.pathname]} items={menuItems} onClick={({ key }) => navigate(key)} />
           </Sider>
         )}

@@ -48,6 +48,13 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_p4_4.sql"),
     include_str!("../migrations/011_p4_5.sql"),
     include_str!("../migrations/012_p5_perms.sql"),
+    include_str!("../migrations/013_branding.sql"),
+    include_str!("../migrations/014_p5_1.sql"),
+    include_str!("../migrations/015_build_builder.sql"),
+    include_str!("../migrations/016_build_machines.sql"),
+    include_str!("../migrations/017_build_artifacts.sql"),
+    include_str!("../migrations/018_server_upgrades.sql"),
+    include_str!("../migrations/019_p5_2_relay.sql"),
 ];
 
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
