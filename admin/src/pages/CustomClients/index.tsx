@@ -8,6 +8,9 @@ import {
   ThunderboltOutlined,
 } from "@ant-design/icons";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Text, Title } = Typography;
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` });
@@ -86,7 +89,7 @@ export default function CustomClientsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const j = await apiCall("/api/admin/build_job/list?current=1&page_size=50");
+      const j = await apiCall("/api/admin/build_job/list?current=1&page_size=500");
       if (j.code === 0) setJobs(j.data.list || []);
     } catch (e: any) { message.error(e.message); }
     finally { setLoading(false); }
@@ -155,15 +158,15 @@ export default function CustomClientsPage() {
 
 
   const jobCols: any[] = [
-    { title: "ID", dataIndex: "id", width: 60 },
-    { title: "品牌名", dataIndex: "brand_name", ellipsis: true },
-    { title: "平台", dataIndex: "platform", width: 90 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
+    { title: "品牌名", dataIndex: "brand_name", sorter: __S("brand_name"), ellipsis: true },
+    { title: "平台", dataIndex: "platform", sorter: __S("platform"), width: 90 },
     {
-      title: "构建方式", dataIndex: "builder", width: 120,
+      title: "构建方式", dataIndex: "builder", sorter: __S("builder"), width: 120,
       render: () => <Tag color="geekblue">GitHub Actions</Tag>,
     },
     {
-      title: "状态", dataIndex: "status", width: 140,
+      title: "状态", dataIndex: "status", sorter: __S("status"), width: 140,
       render: (s: string, r: Job) => (
         <span>
           <Tag color={STATUS_COLOR[s] || "default"}>{STATUS_LABEL[s] || s}</Tag>
@@ -172,7 +175,7 @@ export default function CustomClientsPage() {
       ),
     },
     {
-      title: "产物", dataIndex: "artifact_name", ellipsis: true,
+      title: "产物", dataIndex: "artifact_name", sorter: __S("artifact_name"), ellipsis: true,
       render: (v: string, r: Job) => {
         const arts = (r.artifacts && r.artifacts.length) ? r.artifacts : (v ? [{ name: v, size: r.artifact_size, path: "" }] : []);
         if (!arts.length) return "-";

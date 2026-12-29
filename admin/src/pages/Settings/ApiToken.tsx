@@ -7,6 +7,9 @@ import { PlusOutlined, ReloadOutlined, CopyOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Title, Text } = Typography;
 
 export default function ApiToken() {
@@ -23,9 +26,9 @@ export default function ApiToken() {
   const load = async (p = page, s = pageSize) => {
     setLoading(true);
     try {
-      const data = await api.apiTokens({ page: p, page_size: s });
+      const data = await api.apiTokens({ page: 1, page_size: 1000 });
       setRows(data.list || []);
-      setTotal(data.total || 0);
+      setTotal((data.list || []).length);
     } catch (e: any) { message.error(e.message); }
     finally { setLoading(false); }
   };
@@ -73,17 +76,17 @@ export default function ApiToken() {
 
   const columns = [
     { title: t("apitoken.name"), dataIndex: "name" },
-    { title: t("apitoken.prefix"), dataIndex: "token_prefix", render: (v: string) => <code>{v}…</code> },
+    { title: t("apitoken.prefix"), dataIndex: "token_prefix", sorter: __S("token_prefix"), render: (v: string) => <code>{v}…</code> },
     {
-      title: t("apitoken.enabled"), dataIndex: "enabled",
+      title: t("apitoken.enabled"), dataIndex: "enabled", sorter: __B("enabled"),
       render: (v: boolean) => <Tag color={v ? "success" : "default"}>{v ? t("settings.enabled") : t("common.disabled")}</Tag>,
     },
     {
-      title: t("apitoken.expires"), dataIndex: "expires_at",
+      title: t("apitoken.expires"), dataIndex: "expires_at", sorter: __N("expires_at"),
       render: (v: number) => (v > 0 ? new Date(v * 1000).toLocaleString() : t("apitoken.never")),
     },
     {
-      title: t("apitoken.lastUsed"), dataIndex: "last_used_at",
+      title: t("apitoken.lastUsed"), dataIndex: "last_used_at", sorter: __N("last_used_at"),
       render: (v: number) => (v > 0 ? new Date(v * 1000).toLocaleString() : "-"),
     },
     {

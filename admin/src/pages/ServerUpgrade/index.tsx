@@ -8,6 +8,9 @@ import {
 } from "@ant-design/icons";
 import UpgradeLockScreen from "./UpgradeLockScreen";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Text } = Typography;
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` });
@@ -154,12 +157,12 @@ export default function ServerUpgradePage() {
   };
 
   const pkgCols: any[] = [
-    { title: "ID", dataIndex: "id", width: 60 },
-    { title: "版本", dataIndex: "version", width: 90 },
-    { title: "文件名", dataIndex: "filename", ellipsis: true },
-    { title: "大小", dataIndex: "size_bytes", width: 90, render: (n: number) => fmtSize(n) },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
+    { title: "版本", dataIndex: "version", sorter: __S("version"), width: 90 },
+    { title: "文件名", dataIndex: "filename", sorter: __S("filename"), ellipsis: true },
+    { title: "大小", dataIndex: "size_bytes", sorter: __N("size_bytes"), width: 90, render: (n: number) => fmtSize(n) },
     {
-      title: "当前", dataIndex: "is_active", width: 120,
+      title: "当前", dataIndex: "is_active", sorter: __B("is_active"), width: 120,
       render: (v: boolean, r: Pkg) => v
         ? <Tag color="green"><CheckCircleOutlined /> 使用中</Tag>
         : <Button size="small" onClick={() => setActive(r.id)}>设为当前</Button>,
@@ -188,12 +191,12 @@ export default function ServerUpgradePage() {
 
 
   const upCols: any[] = [
-    { title: "ID", dataIndex: "id", width: 60 },
-    { title: "类型", dataIndex: "kind", width: 90, render: (k: string) => <Tag>{k}</Tag> },
-    { title: "版本", dataIndex: "version", width: 90 },
-    { title: "镜像", dataIndex: "image_tag", ellipsis: true, render: (v: string) => v ? v.split("/").pop() : "-" },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
+    { title: "类型", dataIndex: "kind", sorter: __S("kind"), width: 90, render: (k: string) => <Tag>{k}</Tag> },
+    { title: "版本", dataIndex: "version", sorter: __S("version"), width: 90 },
+    { title: "镜像", dataIndex: "image_tag", sorter: __S("image_tag"), ellipsis: true, render: (v: string) => v ? v.split("/").pop() : "-" },
     {
-      title: "状态", dataIndex: "status", width: 150,
+      title: "状态", dataIndex: "status", sorter: __S("status"), width: 150,
       render: (s: string, r: Upgrade) => (
         <span>
           <Tag color={ST_COLOR[s] || "default"}>{ST_LABEL[s] || s}</Tag>
@@ -201,7 +204,7 @@ export default function ServerUpgradePage() {
         </span>
       ),
     },
-    { title: "消息", dataIndex: "message", ellipsis: true },
+    { title: "消息", dataIndex: "message", sorter: __S("message"), ellipsis: true },
     {
       title: "操作", key: "action", width: 150,
       render: (_: any, r: Upgrade) => (

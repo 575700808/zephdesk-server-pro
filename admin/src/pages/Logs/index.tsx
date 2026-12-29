@@ -5,6 +5,9 @@ import { api } from "@/services/api";
 import { useLocation, useNavigate } from "@umijs/max";
 import { useI18n } from "@/i18n";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 export default function Logs() {
   const { t } = useI18n();
   const location = useLocation();
@@ -32,11 +35,11 @@ export default function Logs() {
     setLoading(true);
     try {
       let res: any;
-      if (which === "conn") res = await api.auditConn({ page: 1, page_size: 50, risk_level: riskFilter === "" ? undefined : riskFilter });
-      else if (which === "file") res = await api.auditFile({ page: 1, page_size: 50 });
-      else if (which === "alarm") res = await api.auditConn({ page: 1, page_size: 50, risk_level: 1 });
-      else if (which === "console") res = await api.auditConsole({ page: 1, page_size: 50 });
-      else res = await api.loginLogs({ page: 1, page_size: 50 });
+      if (which === "conn") res = await api.auditConn({ page: 1, page_size: 500, risk_level: riskFilter === "" ? undefined : riskFilter });
+      else if (which === "file") res = await api.auditFile({ page: 1, page_size: 500 });
+      else if (which === "alarm") res = await api.auditConn({ page: 1, page_size: 500, risk_level: 1 });
+      else if (which === "console") res = await api.auditConsole({ page: 1, page_size: 500 });
+      else res = await api.loginLogs({ page: 1, page_size: 500 });
       setList(res.list || []);
       setTotal(res.total || 0);
     } catch (e: any) { message.error(e.message); }
@@ -47,20 +50,20 @@ export default function Logs() {
   useEffect(() => { load(tab); }, [tab, load]);
 
   const connColumns: any[] = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
-    { title: t("logs.action"), dataIndex: "action", width: 80 },
+    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
+    { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 80 },
     { title: t("logs.peer"), dataIndex: "peer_id" },
     { title: t("logs.fromPeer"), dataIndex: "from_peer" },
     { title: t("logs.fromName"), dataIndex: "from_name" },
     { title: t("logs.ip"), dataIndex: "ip" },
-    { title: t("common.type"), dataIndex: "type", width: 70 },
+    { title: t("common.type"), dataIndex: "type", sorter: __S("type"), width: 70 },
     { title: t("logs.session"), dataIndex: "session_id" },
     {
-      title: t("logs.risk"), dataIndex: "risk_level", width: 90,
+      title: t("logs.risk"), dataIndex: "risk_level", sorter: __N("risk_level"), width: 90,
       render: (v: number) => (v ? <Tag color={v >= 2 ? "red" : "orange"}>{v >= 2 ? t("logs.riskHigh") : t("logs.riskSuspect")}</Tag> : <Tag color="green">{t("logs.riskNormal")}</Tag>),
     },
-    { title: t("logs.remark"), dataIndex: "remark", ellipsis: true },
-    { title: t("common.time"), dataIndex: "created_at", render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: t("logs.remark"), dataIndex: "remark", sorter: __S("remark"), ellipsis: true },
+    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
     {
       title: t("common.action"), width: 170,
       render: (_: any, r: any) => (
@@ -75,12 +78,12 @@ export default function Logs() {
   ];
 
   const consoleColumns = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
-    { title: t("common.user"), dataIndex: "user_id", width: 80 },
-    { title: t("logs.action"), dataIndex: "action", width: 110 },
-    { title: t("logs.detail"), dataIndex: "detail", ellipsis: true },
+    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
+    { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
+    { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 110 },
+    { title: t("logs.detail"), dataIndex: "detail", sorter: __S("detail"), ellipsis: true },
     { title: t("logs.ip"), dataIndex: "ip" },
-    { title: t("common.time"), dataIndex: "created_at", render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
   const onCloseConn = async (id: number) => {
@@ -94,21 +97,21 @@ export default function Logs() {
   };
 
   const fileColumns = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
+    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: t("logs.fromPeer"), dataIndex: "from_peer" },
-    { title: "Info", dataIndex: "info", ellipsis: true },
-    { title: "文件", dataIndex: "is_file", width: 70, render: (v: boolean) => v ? "是" : "否" },
-    { title: t("common.time"), dataIndex: "created_at", render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: "Info", dataIndex: "info", sorter: __S("info"), ellipsis: true },
+    { title: "文件", dataIndex: "is_file", sorter: __S("is_file"), width: 70, render: (v: boolean) => v ? "是" : "否" },
+    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
   const logColumns = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
-    { title: t("common.user"), dataIndex: "user_id", width: 80 },
-    { title: t("logs.client"), dataIndex: "client", width: 100 },
+    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
+    { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
+    { title: t("logs.client"), dataIndex: "client", sorter: __S("client"), width: 100 },
     { title: t("logs.ip"), dataIndex: "ip" },
-    { title: t("logs.type"), dataIndex: "log_type", width: 90 },
+    { title: t("logs.type"), dataIndex: "log_type", sorter: __S("log_type"), width: 90 },
     { title: t("common.platform"), dataIndex: "platform" },
-    { title: t("common.time"), dataIndex: "created_at", render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
   return (

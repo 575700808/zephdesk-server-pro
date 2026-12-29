@@ -6,6 +6,9 @@ import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Title } = Typography;
 
 export default function Strategies() {
@@ -87,10 +90,10 @@ export default function Strategies() {
   };
 
   const columns = [
-    { title: "ID", dataIndex: "id", width: 60 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
     { title: t("strategy.name"), dataIndex: "name" },
-    { title: t("strategy.content"), dataIndex: "content", ellipsis: true, render: (v: string) => <code style={{ fontSize: 12 }}>{v}</code> },
-    { title: t("strategy.remark"), dataIndex: "remark", width: 140 },
+    { title: t("strategy.content"), dataIndex: "content", sorter: __S("content"), ellipsis: true, render: (v: string) => <code style={{ fontSize: 12 }}>{v}</code> },
+    { title: t("strategy.remark"), dataIndex: "remark", sorter: __S("remark"), width: 140 },
     {
       title: t("common.action"), width: 200,
       render: (_: any, r: any) => (
@@ -152,10 +155,10 @@ export default function Strategies() {
         <Table
           rowKey="id" size="small" pagination={false} dataSource={bindings}
           columns={[
-            { title: "ID", dataIndex: "id", width: 60 },
+            { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
             { title: "peer_id", dataIndex: "peer_id" },
-            { title: "user_id", dataIndex: "user_id", width: 80 },
-            { title: "device_group_id", dataIndex: "device_group_id", width: 110 },
+            { title: "user_id", dataIndex: "user_id", sorter: __S("user_id"), width: 80 },
+            { title: "device_group_id", dataIndex: "device_group_id", sorter: __S("device_group_id"), width: 110 },
             {
               title: t("common.action"),
               render: (_: any, r: any) => (

@@ -3,6 +3,9 @@ import { Card, Table, Tag, Button, Space, Typography, message } from "antd";
 import { DesktopOutlined, ReloadOutlined, LinkOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Title } = Typography;
 
 export default function UserDevices() {
@@ -13,7 +16,7 @@ export default function UserDevices() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res: any = await fetch("/api/user/devices?page=1&page_size=50", {
+      const res: any = await fetch("/api/user/devices?page=1&page_size=500", {
         headers: { Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` },
       }).then(r => r.json());
       if (res.code === 0) {
@@ -36,10 +39,10 @@ export default function UserDevices() {
   };
 
   const columns = [
-    { title: "ID", dataIndex: "id", width: 130 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 130 },
     { title: "主机名", dataIndex: "hostname" },
-    { title: "别名", dataIndex: "alias", render: (v: string) => v || "-" },
-    { title: "系统", dataIndex: "os", render: (v: string) => v || "-" },
+    { title: "别名", dataIndex: "alias", sorter: __S("alias"), render: (v: string) => v || "-" },
+    { title: "系统", dataIndex: "os", sorter: __S("os"), render: (v: string) => v || "-" },
     {
       title: "在线",
       key: "online",

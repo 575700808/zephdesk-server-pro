@@ -4,6 +4,9 @@ import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 export default function AddressBook() {
   const { t } = useI18n();
   const [tab, setTab] = useState("entries");
@@ -62,16 +65,16 @@ export default function AddressBook() {
 
   // ---------------- 条目 ----------------
   const columns = [
-    { title: t("common.id"), dataIndex: "id", width: 120 },
+    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 120 },
     { title: t("ab.hostname"), dataIndex: "hostname" },
     { title: t("ab.alias"), dataIndex: "alias" },
     { title: t("ab.username"), dataIndex: "username" },
     { title: t("common.platform"), dataIndex: "platform" },
     {
-      title: t("ab.online"), dataIndex: "online", width: 80,
+      title: t("ab.online"), dataIndex: "online", sorter: __B("online"), width: 80,
       render: (v: boolean) => <Tag color={v ? "success" : "default"}>{v ? t("common.online") : t("common.offline")}</Tag>,
     },
-    { title: t("ab.userId"), dataIndex: "user_id", width: 90 },
+    { title: t("ab.userId"), dataIndex: "user_id", sorter: __N("user_id"), width: 90 },
     {
       title: t("common.actions"), key: "action", width: 130,
       render: (_: any, r: any) => (
@@ -100,11 +103,11 @@ export default function AddressBook() {
 
   // ---------------- 集合 ----------------
   const colColumns = [
-    { title: "ID", dataIndex: "id", width: 60 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
     { title: t("ab.alt.collectionName"), dataIndex: "name" },
-    { title: t("ab.userId"), dataIndex: "user_id", width: 90 },
+    { title: t("ab.userId"), dataIndex: "user_id", sorter: __N("user_id"), width: 90 },
     {
-      title: t("ab.alt.isShared"), dataIndex: "is_shared", width: 90,
+      title: t("ab.alt.isShared"), dataIndex: "is_shared", sorter: __B("is_shared"), width: 90,
       render: (v: boolean) => <Tag color={v ? "success" : "default"}>{v ? "是" : "否"}</Tag>,
     },
     {
@@ -150,7 +153,7 @@ export default function AddressBook() {
 
   // ---------------- 回收站 ----------------
   const trashColumns = [
-    { title: "ID", dataIndex: "id", width: 120 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 120 },
     { title: t("ab.hostname"), dataIndex: "hostname" },
     { title: t("ab.alias"), dataIndex: "alias" },
     {
@@ -234,10 +237,10 @@ export default function AddressBook() {
         </Form>
         <Table rowKey="id" size="small" pagination={false} dataSource={shareRules}
           columns={[
-            { title: "ID", dataIndex: "id", width: 60 },
-            { title: "type", dataIndex: "type", width: 60 },
-            { title: "to_id", dataIndex: "to_id", width: 80 },
-            { title: "rule", dataIndex: "rule", width: 80 },
+            { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
+            { title: "type", dataIndex: "type", sorter: __S("type"), width: 60 },
+            { title: "to_id", dataIndex: "to_id", sorter: __S("to_id"), width: 80 },
+            { title: "rule", dataIndex: "rule", sorter: __S("rule"), width: 80 },
             {
               title: t("common.actions"),
               render: (_: any, r: any) => (

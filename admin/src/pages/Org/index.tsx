@@ -2,6 +2,9 @@ import React, { useEffect, useState, useCallback } from "react";
 import { Card, Table, Button, Space, message, Popconfirm, Modal, Form, Input, Select, Tag, Tabs } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` });
 const apiCall = (path: string, opts: any = {}) =>
   fetch(path, { method: opts.method || "GET", headers: { "Content-Type": "application/json", ...authHeaders() }, body: opts.body ? JSON.stringify(opts.body) : undefined }).then(r => r.json());
@@ -48,10 +51,10 @@ export default function OrgPage() {
   };
 
   const columns: any[] = [
-    { title: "ID", dataIndex: "id", width: 70 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: "名称", dataIndex: "name" },
-    ...(tab !== "location" ? [{ title: "上级", dataIndex: "parent_id", width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
-    ...(tab !== "company" ? [{ title: "公司", dataIndex: "company_id", width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
+    ...(tab !== "location" ? [{ title: "上级", dataIndex: "parent_id", sorter: __N("parent_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
+    ...(tab !== "company" ? [{ title: "公司", dataIndex: "company_id", sorter: __N("company_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
     { title: "操作", key: "action", width: 150, render: (_: any, r: any) => (
       <Space size={8}>
         <a onClick={() => openEdit(r)}>编辑</a>

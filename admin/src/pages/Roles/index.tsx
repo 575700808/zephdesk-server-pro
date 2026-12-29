@@ -2,6 +2,9 @@ import React, { useEffect, useState, useCallback } from "react";
 import { Card, Table, Tag, Button, Space, message, Popconfirm, Modal, Form, Input, Checkbox, Divider, Typography } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Text } = Typography;
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` });
 const apiCall = (path: string, opts: any = {}) =>
@@ -80,9 +83,9 @@ export default function RolesPage() {
   };
 
   const columns = [
-    { title: "ID", dataIndex: "id", width: 70 },
+    { title: "ID", dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: "角色名", dataIndex: "name" },
-    { title: "类型", dataIndex: "is_system", width: 100, render: (v: boolean) => <Tag color={v ? "blue" : "default"}>{v ? "内置" : "自定义"}</Tag> },
+    { title: "类型", dataIndex: "is_system", sorter: __B("is_system"), width: 100, render: (v: boolean) => <Tag color={v ? "blue" : "default"}>{v ? "内置" : "自定义"}</Tag> },
     { title: "权限位", dataIndex: "permissions", render: (p: any) => {
       const keys = Object.entries(p || {}).filter(([, v]) => v).map(([k]) => k);
       return <Space wrap>{keys.slice(0, 6).map(k => <Tag key={k}>{k}</Tag>)}{keys.length > 6 && <Tag>+{keys.length - 6}</Tag>}</Space>;
