@@ -79,7 +79,7 @@ export default function Logs() {
 
   const consoleColumns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
+    { title: t("common.user"), dataIndex: "username", sorter: __S("username"), width: 100, render: (v: string, r: any) => v || `#${r.user_id}` },
     { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 110 },
     { title: t("logs.detail"), dataIndex: "detail", sorter: __S("detail"), ellipsis: true },
     { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
@@ -106,7 +106,7 @@ export default function Logs() {
 
   const logColumns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
+    { title: t("common.user"), dataIndex: "username", sorter: __S("username"), width: 100, render: (v: string, r: any) => v || `#${r.user_id}` },
     { title: t("logs.client"), dataIndex: "client", sorter: __S("client"), width: 100 },
     { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
     { title: t("logs.type"), dataIndex: "log_type", sorter: __S("log_type"), width: 90 },
