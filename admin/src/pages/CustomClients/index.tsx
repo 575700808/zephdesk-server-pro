@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
   Card, Form, Input, Button, message, Upload, Space, Table, Tag, Modal,
-  Typography, Popconfirm, Select, Alert, Progress, Row, Col,
+  Typography, Popconfirm, Select, Alert, Progress, Row, Col, Switch,
 } from "antd";
 import {
   UploadOutlined, ReloadOutlined, PlusOutlined, DownloadOutlined,
@@ -36,11 +36,7 @@ interface Pkg {
   id: number; kind: string; version: string; filename: string;
   sha256: string; size_bytes: number; is_active: boolean; created_at: string;
 }
-interface Machine {
-  id: number; name: string; kind: string; host: string; port: number;
-  username: string; enabled: boolean; is_active: boolean;
-  last_check: string; last_check_at: string | null;
-}
+
 interface Job {
   id: number; brand_name: string; platform: string; builder: string; status: string;
   progress: number; message: string; artifact_name: string; artifact_size: number; created_at: string;
@@ -67,23 +63,19 @@ export default function CustomClientsPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(false);
   const [iconData, setIconData] = useState<string>("");
+  const [gh, setGh] = useState<any>({});
+  const [ghSaving, setGhSaving] = useState(false);
+  const [ghGenKey, setGhGenKey] = useState(false);
   const [genText, setGenText] = useState<string>("");
   const [uploading, setUploading] = useState(false);
-  const [machines, setMachines] = useState<Machine[]>([]);
-  const [mform] = Form.useForm();
-  const [editingMid, setEditingMid] = useState(0);
-  const [checking, setChecking] = useState(false);
-  const [envText, setEnvText] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, j, m] = await Promise.all([
+      const [p, j] = await Promise.all([
         apiCall("/api/admin/source_pkg/list?kind=client"),
         apiCall("/api/admin/build_job/list?current=1&page_size=50"),
-        apiCall("/api/admin/build_machine/list"),
       ]);
-      if (m.code === 0) setMachines(m.data.list || []);
       if (p.code === 0) setPkgs((p.data.list || []).filter((x: any) => x.kind === "client"));
       if (j.code === 0) setJobs(j.data.list || []);
     } catch (e: any) { message.error(e.message); }
@@ -92,6 +84,9 @@ export default function CustomClientsPage() {
 
   useEffect(() => {
     load();
+    apiCall("/api/admin/github/current").then(r => {
+      if (r.code === 0) setGh({ ...(r.data || {}), token_input: "", proxy_pass_input: "" });
+    }).catch(() => {});
     apiCall("/api/admin/custom_client/template").then(r => {
       if (r.code === 0 && r.data) {
         form.setFieldsValue({
@@ -160,7 +155,7 @@ export default function CustomClientsPage() {
         brand_name: v.brand_name,
         brand_icon: iconData,
         platform: v.platform || "windows",
-        builder: v.builder || "local",
+        builder: v.builder || "github",
         host: v.host || "", key: v.key || "",
         api_server: v.api_server || "", relay_server: v.relay_server || "",
       },
@@ -175,44 +170,9 @@ export default function CustomClientsPage() {
     else message.error(r.message || "删除失败");
   };
 
-  const saveMachine = async () => {
-    const v = await mform.validateFields().catch(() => null);
-    if (!v) return;
-    const r = await apiCall("/api/admin/build_machine/save", {
-      method: "POST",
-      body: { id: editingMid, ...v },
-    });
-    if (r.code === 0) { message.success("构建机已保存"); setEditingMid(0); mform.resetFields(); load(); }
-    else message.error(r.message || "保存失败");
-  };
 
-  const testMachine = async (id: number) => {
-    setChecking(true);
-    try {
-      const r = await apiCall("/api/admin/build_machine/test", { method: "POST", body: { id } });
-      const ok = r?.data?.ok;
-      const msg = r?.data?.message || r?.message || "";
-      if (ok) message.success("SSH 连通"); else message.error(msg || "连接失败");
-      load();
-    } catch (e: any) { message.error(e.message); }
-    finally { setChecking(false); }
-  };
 
-  const checkEnv = async (id: number) => {
-    setChecking(true);
-    try {
-      const r = await apiCall("/api/admin/build_machine/check_env", { method: "POST", body: { id } });
-      setEnvText(r?.data?.detail || r?.message || "");
-      if (r?.data?.ok) message.success("环境自检完成"); else message.warning("自检有缺失，请看详情");
-    } catch (e: any) { message.error(e.message); }
-    finally { setChecking(false); }
-  };
 
-  const delMachine = async (id: number) => {
-    const r = await apiCall("/api/admin/build_machine/delete", { method: "POST", body: { id } });
-    if (r.code === 0) { message.success("已删除"); load(); }
-    else message.error(r.message || "删除失败");
-  };
 
   const pkgCols: any[] = [
     { title: "ID", dataIndex: "id", width: 60 },
@@ -239,28 +199,6 @@ export default function CustomClientsPage() {
     },
   ];
 
-  const machineCols: any[] = [
-    { title: "名称", dataIndex: "name", ellipsis: true },
-    { title: "类型", dataIndex: "kind", width: 90, render: (k: string) => <Tag>{k === "windows" ? "Windows" : "Linux"}</Tag> },
-    { title: "地址", key: "addr", width: 170, render: (_: any, r: Machine) => `${r.host}:${r.port}` },
-    { title: "用户名", dataIndex: "username", width: 110 },
-    {
-      title: "上次检查", dataIndex: "last_check", ellipsis: true,
-      render: (t: string) => t ? <Text type={t.includes("连") ? undefined : "danger"}>{t}</Text> : <Text type="secondary">未检查</Text>,
-    },
-    {
-      title: "操作", key: "action", width: 220,
-      render: (_: any, r: Machine) => (
-        <Space size={6}>
-          <a onClick={() => testMachine(r.id)}>测试连接</a>
-          <a onClick={() => checkEnv(r.id)}>环境自检</a>
-          <Popconfirm title="确认删除？" onConfirm={() => delMachine(r.id)}>
-            <a style={{ color: "#ff4d4f" }}>删除</a>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
 
   const jobCols: any[] = [
     { title: "ID", dataIndex: "id", width: 60 },
@@ -268,9 +206,7 @@ export default function CustomClientsPage() {
     { title: "平台", dataIndex: "platform", width: 90 },
     {
       title: "构建方式", dataIndex: "builder", width: 120,
-      render: (b: string) => b === "github"
-        ? <Tag color="geekblue">GitHub Actions</Tag>
-        : <Tag>本地构建机</Tag>,
+      render: () => <Tag color="geekblue">GitHub Actions</Tag>,
     },
     {
       title: "状态", dataIndex: "status", width: 140,
@@ -316,57 +252,7 @@ export default function CustomClientsPage() {
 
   return (
     <div>
-      <Card size="small" title="构建机设置（本地自建）"
-        extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
-        <Alert type="info" showIcon style={{ marginBottom: 10 }}
-          message="所有平台（Windows / Linux / Android）均需外部构建机，不再支持本机构建。"
-          description={
-            <div style={{ fontSize: 12 }}>
-              <div>· <b>Windows 构建机</b>：Windows Server 2022 / 4C8G / 80G 磁盘 / 自行安装 SSH。</div>
-              <div>· <b>Linux 构建机</b>：Linux（Ubuntu 建议）/ 装好 flutter + rustc + 依赖，或直接用 RustDesk 官方 Dockerfile 建镜像。</div>
-              <div>· <b>Android 构建机</b>：Windows 或 Linux 均可，需装 JDK + Android SDK/NDK + Gradle。</div>
-              <div>· 填好点「测试连接」验证 SSH，点「环境自检」看缺哪些工具链。</div>
-            </div>
-          } />
-        <Table columns={machineCols} dataSource={machines} rowKey="id" size="small" pagination={false} loading={loading} />
-        <Form form={mform} layout="inline" style={{ marginTop: 12, rowGap: 8 }}>
-          <Form.Item name="name" rules={[{ required: true, message: "名称" }]}>
-            <Input placeholder="构建机名称" style={{ width: 140 }} />
-          </Form.Item>
-          <Form.Item name="kind" initialValue="windows">
-            <Select style={{ width: 120 }} options={[
-              { value: "windows", label: "Windows" },
-              { value: "linux", label: "Linux" },
-            ]} />
-          </Form.Item>
-          <Form.Item name="host" rules={[{ required: true, message: "地址" }]}>
-            <Input placeholder="10.1.1.138" style={{ width: 150 }} />
-          </Form.Item>
-          <Form.Item name="port" initialValue={22}>
-            <Input placeholder="22" style={{ width: 70 }} />
-          </Form.Item>
-          <Form.Item name="username" rules={[{ required: true, message: "用户名" }]}>
-            <Input placeholder="administrator" style={{ width: 130 }} />
-          </Form.Item>
-          <Form.Item name="password" rules={[{ required: true, message: "密码" }]}>
-            <Input.Password placeholder="密码" style={{ width: 140 }} />
-          </Form.Item>
-          <Form.Item>
-            <Space>
-              <Button type="primary" onClick={saveMachine}>保存构建机</Button>
-              {editingMid > 0 && <Button onClick={() => { setEditingMid(0); mform.resetFields(); }}>取消</Button>}
-            </Space>
-          </Form.Item>
-        </Form>
-        {envText && (
-          <div style={{ marginTop: 10 }}>
-            <Text type="secondary">环境自检结果：</Text>
-            <pre style={{ background: "#f5f5f5", padding: 10, marginTop: 4, whiteSpace: "pre-wrap" }}>{envText}</pre>
-          </div>
-        )}
-      </Card>
-
-      <Card size="small" title="客户端源码包"
+            <Card size="small" title="客户端源码包"
         extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
         <Alert type="info" showIcon style={{ marginBottom: 10 }}
           message="上传 rustdesk 客户端源码包 → 选中品牌与配置生成客户端安装包。服务端（hbbs）升级请到「服务端升级」页面。" />
@@ -397,10 +283,9 @@ export default function CustomClientsPage() {
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="builder" label="构建方式" initialValue="local"
-                tooltip="本地自建：走内网 Windows 构建机（10.1.1.138）；GitHub Actions：需在 GitHub 配置仓库与 token">
+              <Form.Item name="builder" label="构建方式" initialValue="github"
+                tooltip="统一走 GitHub Actions：需在下方 GitHub 配置区填仓库与 token">
                 <Select options={[
-                  { value: "local", label: "本地自建构建机（推荐）" },
                   { value: "github", label: "GitHub Actions" },
                 ]} />
               </Form.Item>
@@ -444,6 +329,113 @@ export default function CustomClientsPage() {
         )}
       </Card>
 
+
+      <Card size="small" title="GitHub（构建用）" style={{ marginTop: 16 }}>
+        <Space direction="vertical" style={{ width: "100%" }}>
+          <Typography.Text type="secondary">
+            用于「GitHub Actions」构建方式：触发 workflow、查状态、下载产物。
+          </Typography.Text>
+          <Space wrap>
+            <span>仓库</span>
+            <Input style={{ width: 280 }} placeholder="owner/repo"
+              value={gh.repo || ""} onChange={(e) => setGh({ ...gh, repo: e.target.value })} />
+          </Space>
+          <Space wrap>
+            <span>API Token (PAT)</span>
+            <Input.Password style={{ width: 280 }}
+              placeholder={gh.token_set ? `已设置（${gh.token_mask || "••••"}）` : "ghp_... 或 github_pat_..."}
+              value={gh.token_input || ""} onChange={(e) => setGh({ ...gh, token_input: e.target.value })} />
+          </Space>
+          <Typography.Text type="secondary">
+            ⓘ GitHub → Settings → Developer settings → Personal access tokens → Fine-grained：
+            勾选 Actions（读+写）；仓库授权到上面的仓库。粘贴到这里，仅存你服务器。
+          </Typography.Text>
+          <Space wrap>
+            <span>默认工作流</span>
+            <Input style={{ width: 280 }} placeholder="如 zephdesk-linux.yml"
+              value={gh.workflow || ""} onChange={(e) => setGh({ ...gh, workflow: e.target.value })} />
+          </Space>
+
+          <div style={{ marginTop: 8 }}>
+            <Space>
+              <Switch checked={!!gh.proxy_enabled} onChange={(v) => setGh({ ...gh, proxy_enabled: v })} />
+              <span>启用代理</span>
+              <Typography.Text type="secondary">（不启用 = 直连）</Typography.Text>
+            </Space>
+          </div>
+          <Space wrap>
+            <Select style={{ width: 110 }} value={gh.proxy_scheme || "http"}
+              onChange={(v) => setGh({ ...gh, proxy_scheme: v })}
+              options={[{ value: "http", label: "HTTP" }, { value: "https", label: "HTTPS" }, { value: "socks5", label: "SOCKS5" }]} />
+            <Input style={{ width: 150 }} placeholder="地址 10.1.1.180"
+              value={gh.proxy_host || ""} onChange={(e) => setGh({ ...gh, proxy_host: e.target.value })} />
+            <Input style={{ width: 80 }} placeholder="端口"
+              value={gh.proxy_port || ""} onChange={(e) => setGh({ ...gh, proxy_port: Number(e.target.value) || 0 })} />
+            <Input style={{ width: 120 }} placeholder="用户名（可空）"
+              value={gh.proxy_user || ""} onChange={(e) => setGh({ ...gh, proxy_user: e.target.value })} />
+            <Input.Password style={{ width: 140 }}
+              placeholder={gh.proxy_pass_set ? "已设置（••••）" : "密码（可空）"}
+              value={gh.proxy_pass_input || ""} onChange={(e) => setGh({ ...gh, proxy_pass_input: e.target.value })} />
+          </Space>
+          <Typography.Text type="secondary">
+            ⓘ 协议默认 HTTP；地址里带 scheme（如 socks5://10.1.1.180:7898）时以地址为准。
+          </Typography.Text>
+
+          <div style={{ marginTop: 8 }}>
+            <Space>
+              <Button loading={ghGenKey} onClick={async () => {
+                setGhGenKey(true);
+                try {
+                  const r = await apiCall("/api/admin/github/gen_ssh_key", { method: "POST", body: {} }).then((r:any) => r.data);
+                  setGh({ ...gh, ssh_public_key: r?.public_key || "" });
+                  message.success("已生成 SSH 密钥（公钥已在下方，复制贴到 GitHub）");
+                } catch (e: any) { message.error(e.message); }
+                finally { setGhGenKey(false); }
+              }}>生成 SSH 密钥</Button>
+            </Space>
+          </div>
+          {(gh.ssh_public_key || gh.ssh_public_key) && (
+            <Card size="small" type="inner" title="SSH 公钥（复制 → 贴到 GitHub）">
+              <Typography.Paragraph>
+                <code style={{ wordBreak: "break-all", fontSize: 12 }}>{gh.ssh_public_key}</code>
+              </Typography.Paragraph>
+              <Space>
+                <Button size="small" onClick={() => {
+                  const pk = gh.ssh_public_key || "";
+                  if (navigator.clipboard) navigator.clipboard.writeText(pk).then(() => message.success("已复制公钥"));
+                  else message.info("请手动复制");
+                }}>复制公钥</Button>
+                <Button size="small" onClick={() => window.open("https://github.com/settings/keys", "_blank")}>打开 GitHub SSH keys</Button>
+              </Space>
+              <div style={{ color: "#888", fontSize: 12, marginTop: 6 }}>
+                ① 打开 https://github.com/settings/keys → New SSH key ② 粘贴上面的公钥 → Add SSH key
+              </div>
+            </Card>
+          )}
+
+          <Button type="primary" loading={ghSaving} onClick={async () => {
+            setGhSaving(true);
+            try {
+              await apiCall("/api/admin/github/save", { method: "POST", body: {
+                repo: gh.repo || "",
+                token: gh.token_input || "",
+                workflow: gh.workflow || "",
+                proxy_enabled: !!gh.proxy_enabled,
+                proxy_scheme: gh.proxy_scheme || "http",
+                proxy_host: gh.proxy_host || "",
+                proxy_port: Number(gh.proxy_port) || 0,
+                proxy_user: gh.proxy_user || "",
+                proxy_pass: gh.proxy_pass_input || "",
+              } });
+              message.success("已保存");
+              setGh({ ...gh, token_input: "", proxy_pass_input: "" });
+              const c = await apiCall("/api/admin/github/current").then((r:any) => r.data);
+              setGh({ ...(c || {}), token_input: "", proxy_pass_input: "" });
+            } catch (e: any) { message.error(e.message); }
+            finally { setGhSaving(false); }
+          }}>保存</Button>
+        </Space>
+      </Card>
       <Card size="small" title="构建任务" style={{ marginTop: 16 }}
         extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
         <Table columns={jobCols} dataSource={jobs} rowKey="id" size="small"

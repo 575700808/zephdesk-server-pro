@@ -23,9 +23,6 @@ export default function Settings() {
   const [ldap, setLdap] = useState<any>({});
   const [ldapSaving, setLdapSaving] = useState(false);
   const [secSaving, setSecSaving] = useState(false);
-  const [gh, setGh] = useState<any>({});
-  const [ghSaving, setGhSaving] = useState(false);
-  const [ghGenKey, setGhGenKey] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -37,7 +34,6 @@ export default function Settings() {
       try { const sm = await api.smtpCurrent(); setSmtp(sm || {}); } catch {}
       try { const od = await api.oidcCurrent(); setOidc(od || {}); } catch {}
       try { const ld = await api.ldapCurrent(); setLdap(ld || {}); } catch {}
-      try { const g = await api.githubCurrent(); setGh(g || {}); } catch {}
       setServer(s || {});
       setApp(a || {});
     } catch (e: any) { message.error(e.message); }
@@ -265,112 +261,6 @@ export default function Settings() {
         </Space>
       </Card>
 
-      <Card size="small" title="GitHub（构建用）" style={{ marginTop: 16 }}>
-        <Space direction="vertical" style={{ width: "100%" }}>
-          <Typography.Text type="secondary">
-            用于「GitHub Actions」构建方式：触发 workflow、查状态、下载产物。
-          </Typography.Text>
-          <Space wrap>
-            <span>仓库</span>
-            <Input style={{ width: 280 }} placeholder="owner/repo"
-              value={gh.repo || ""} onChange={(e) => setGh({ ...gh, repo: e.target.value })} />
-          </Space>
-          <Space wrap>
-            <span>API Token (PAT)</span>
-            <Input.Password style={{ width: 280 }}
-              placeholder={gh.token_set ? `已设置（${gh.token_mask || "••••"}）` : "ghp_... 或 github_pat_..."}
-              value={gh.token_input || ""} onChange={(e) => setGh({ ...gh, token_input: e.target.value })} />
-          </Space>
-          <Typography.Text type="secondary">
-            ⓘ GitHub → Settings → Developer settings → Personal access tokens → Fine-grained：
-            勾选 Actions（读+写）；仓库授权到上面的仓库。粘贴到这里，仅存你服务器。
-          </Typography.Text>
-          <Space wrap>
-            <span>默认工作流</span>
-            <Input style={{ width: 280 }} placeholder="如 zephdesk-linux.yml"
-              value={gh.workflow || ""} onChange={(e) => setGh({ ...gh, workflow: e.target.value })} />
-          </Space>
-
-          <div style={{ marginTop: 8 }}>
-            <Space>
-              <Switch checked={!!gh.proxy_enabled} onChange={(v) => setGh({ ...gh, proxy_enabled: v })} />
-              <span>启用代理</span>
-              <Typography.Text type="secondary">（不启用 = 直连）</Typography.Text>
-            </Space>
-          </div>
-          <Space wrap>
-            <Select style={{ width: 110 }} value={gh.proxy_scheme || "http"}
-              onChange={(v) => setGh({ ...gh, proxy_scheme: v })}
-              options={[{ value: "http", label: "HTTP" }, { value: "https", label: "HTTPS" }, { value: "socks5", label: "SOCKS5" }]} />
-            <Input style={{ width: 150 }} placeholder="地址 10.1.1.180"
-              value={gh.proxy_host || ""} onChange={(e) => setGh({ ...gh, proxy_host: e.target.value })} />
-            <Input style={{ width: 80 }} placeholder="端口"
-              value={gh.proxy_port || ""} onChange={(e) => setGh({ ...gh, proxy_port: Number(e.target.value) || 0 })} />
-            <Input style={{ width: 120 }} placeholder="用户名（可空）"
-              value={gh.proxy_user || ""} onChange={(e) => setGh({ ...gh, proxy_user: e.target.value })} />
-            <Input.Password style={{ width: 140 }}
-              placeholder={gh.proxy_pass_set ? "已设置（••••）" : "密码（可空）"}
-              value={gh.proxy_pass_input || ""} onChange={(e) => setGh({ ...gh, proxy_pass_input: e.target.value })} />
-          </Space>
-          <Typography.Text type="secondary">
-            ⓘ 协议默认 HTTP；地址里带 scheme（如 socks5://10.1.1.180:7898）时以地址为准。
-          </Typography.Text>
-
-          <div style={{ marginTop: 8 }}>
-            <Space>
-              <Button loading={ghGenKey} onClick={async () => {
-                setGhGenKey(true);
-                try {
-                  const r = await api.githubGenSshKey();
-                  setGh({ ...gh, ssh_public_key: r?.public_key || "" });
-                  message.success("已生成 SSH 密钥（公钥已在下方，复制贴到 GitHub）");
-                } catch (e: any) { message.error(e.message); }
-                finally { setGhGenKey(false); }
-              }}>生成 SSH 密钥</Button>
-            </Space>
-          </div>
-          {(gh.ssh_public_key || gh.ssh_public_key) && (
-            <Card size="small" type="inner" title="SSH 公钥（复制 → 贴到 GitHub）">
-              <Typography.Paragraph>
-                <code style={{ wordBreak: "break-all", fontSize: 12 }}>{gh.ssh_public_key}</code>
-              </Typography.Paragraph>
-              <Space>
-                <Button size="small" onClick={() => {
-                  const pk = gh.ssh_public_key || "";
-                  if (navigator.clipboard) navigator.clipboard.writeText(pk).then(() => message.success("已复制公钥"));
-                  else message.info("请手动复制");
-                }}>复制公钥</Button>
-                <Button size="small" onClick={() => window.open("https://github.com/settings/keys", "_blank")}>打开 GitHub SSH keys</Button>
-              </Space>
-              <div style={{ color: "#888", fontSize: 12, marginTop: 6 }}>
-                ① 打开 https://github.com/settings/keys → New SSH key ② 粘贴上面的公钥 → Add SSH key
-              </div>
-            </Card>
-          )}
-
-          <Button type="primary" loading={ghSaving} onClick={async () => {
-            setGhSaving(true);
-            try {
-              await api.githubSave({
-                repo: gh.repo || "",
-                token: gh.token_input || "",
-                workflow: gh.workflow || "",
-                proxy_enabled: !!gh.proxy_enabled,
-                proxy_scheme: gh.proxy_scheme || "http",
-                proxy_host: gh.proxy_host || "",
-                proxy_port: Number(gh.proxy_port) || 0,
-                proxy_user: gh.proxy_user || "",
-                proxy_pass: gh.proxy_pass_input || "",
-              });
-              message.success(t("common.success"));
-              setGh({ ...gh, token_input: "", proxy_pass_input: "" });
-              const c = await api.githubCurrent();
-              setGh({ ...(c || {}), token_input: "", proxy_pass_input: "" });
-            } catch (e: any) { message.error(e.message); }
-            finally { setGhSaving(false); }
-          }}>{t("common.save")}</Button>
-        </Space>
-      </Card>
     </div>
   );
 }
