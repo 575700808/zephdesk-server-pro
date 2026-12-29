@@ -95,7 +95,7 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
                 || !st.cfg.api_server.is_empty()
                 || !eff_key.is_empty();
             if has_any {
-                cfg.push_str("\n[override-settings]\n");
+                cfg.push_str("\n[default-settings]\n");
                 if !st.cfg.id_server.is_empty() {
                     cfg.push_str(&format!("custom-rendezvous-server={}\n", st.cfg.id_server));
                 }
@@ -110,6 +110,19 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
                 }
             }
             html = html.replace("{{CUSTOM_CONFIG}}", &cfg);
+            // 直接预写 flutter options 存储（连接时读取的 store）：key/服务器地址服务端托管
+            let opt_cfg = serde_json::json!({
+                "custom-rendezvous-server": st.cfg.id_server,
+                "relay-server": st.cfg.relay_server,
+                "api-server": st.cfg.api_server,
+                "key": eff_key,
+            });
+            let opt_json = serde_json::to_string(&opt_cfg).unwrap_or_default();
+            let prefill = format!(
+                "<script>try{{indexedDB.deleteDatabase('wc-database');}}catch(e){{}}try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}</script>\n",
+                opt_json.replace('\'', "\\'")
+            );
+            html = html.replace("</head>", &format!("{}\n</head>", prefill));
             (
                 StatusCode::OK,
                 [
