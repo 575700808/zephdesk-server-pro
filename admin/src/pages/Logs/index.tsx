@@ -52,12 +52,12 @@ export default function Logs() {
   const connColumns: any[] = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 80 },
-    { title: t("logs.peer"), dataIndex: "peer_id" },
-    { title: t("logs.fromPeer"), dataIndex: "from_peer" },
-    { title: t("logs.fromName"), dataIndex: "from_name" },
-    { title: t("logs.ip"), dataIndex: "ip" },
+    { title: t("logs.peer"), dataIndex: "peer_id", sorter: __N("peer_id") },
+    { title: t("logs.fromPeer"), dataIndex: "from_peer", sorter: __S("from_peer") },
+    { title: t("logs.fromName"), dataIndex: "from_name", sorter: __S("from_name") },
+    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
     { title: t("common.type"), dataIndex: "type", sorter: __S("type"), width: 70 },
-    { title: t("logs.session"), dataIndex: "session_id" },
+    { title: t("logs.session"), dataIndex: "session_id", sorter: __S("session_id") },
     {
       title: t("logs.risk"), dataIndex: "risk_level", sorter: __N("risk_level"), width: 90,
       render: (v: number) => (v ? <Tag color={v >= 2 ? "red" : "orange"}>{v >= 2 ? t("logs.riskHigh") : t("logs.riskSuspect")}</Tag> : <Tag color="green">{t("logs.riskNormal")}</Tag>),
@@ -82,7 +82,7 @@ export default function Logs() {
     { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
     { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 110 },
     { title: t("logs.detail"), dataIndex: "detail", sorter: __S("detail"), ellipsis: true },
-    { title: t("logs.ip"), dataIndex: "ip" },
+    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
     { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
@@ -98,7 +98,7 @@ export default function Logs() {
 
   const fileColumns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: t("logs.fromPeer"), dataIndex: "from_peer" },
+    { title: t("logs.fromPeer"), dataIndex: "from_peer", sorter: __S("from_peer") },
     { title: "Info", dataIndex: "info", sorter: __S("info"), ellipsis: true },
     { title: "文件", dataIndex: "is_file", sorter: __S("is_file"), width: 70, render: (v: boolean) => v ? "是" : "否" },
     { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
@@ -108,9 +108,9 @@ export default function Logs() {
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: t("common.user"), dataIndex: "user_id", sorter: __N("user_id"), width: 80 },
     { title: t("logs.client"), dataIndex: "client", sorter: __S("client"), width: 100 },
-    { title: t("logs.ip"), dataIndex: "ip" },
+    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
     { title: t("logs.type"), dataIndex: "log_type", sorter: __S("log_type"), width: 90 },
-    { title: t("common.platform"), dataIndex: "platform" },
+    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform") },
     { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 

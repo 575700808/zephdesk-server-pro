@@ -75,7 +75,7 @@ export default function ApiToken() {
   };
 
   const columns = [
-    { title: t("apitoken.name"), dataIndex: "name" },
+    { title: t("apitoken.name"), dataIndex: "name", sorter: __S("name") },
     { title: t("apitoken.prefix"), dataIndex: "token_prefix", sorter: __S("token_prefix"), render: (v: string) => <code>{v}…</code> },
     {
       title: t("apitoken.enabled"), dataIndex: "enabled", sorter: __B("enabled"),

@@ -36,9 +36,9 @@ export default function UserAddressBook() {
         <Table rowKey="row_id" dataSource={data} loading={loading} pagination={false} size="middle"
           columns={[
             { title: "ID", dataIndex: "id", sorter: __N("id"), width: 130 },
-            { title: "主机名", dataIndex: "hostname" },
-            { title: "别名", dataIndex: "alias" },
-            { title: "用户名", dataIndex: "username" },
+            { title: "主机名", dataIndex: "hostname", sorter: __S("hostname") },
+            { title: "别名", dataIndex: "alias", sorter: __S("alias") },
+            { title: "用户名", dataIndex: "username", sorter: __S("username") },
           ] as any} />
       </Card>
     </div>

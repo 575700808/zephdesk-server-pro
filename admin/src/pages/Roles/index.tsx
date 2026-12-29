@@ -84,7 +84,7 @@ export default function RolesPage() {
 
   const columns = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: "角色名", dataIndex: "name" },
+    { title: "角色名", dataIndex: "name", sorter: __S("name") },
     { title: "类型", dataIndex: "is_system", sorter: __B("is_system"), width: 100, render: (v: boolean) => <Tag color={v ? "blue" : "default"}>{v ? "内置" : "自定义"}</Tag> },
     { title: "权限位", dataIndex: "permissions", render: (p: any) => {
       const keys = Object.entries(p || {}).filter(([, v]) => v).map(([k]) => k);

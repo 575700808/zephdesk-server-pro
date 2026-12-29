@@ -52,7 +52,7 @@ export default function OrgPage() {
 
   const columns: any[] = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: "名称", dataIndex: "name" },
+    { title: "名称", dataIndex: "name", sorter: __S("name") },
     ...(tab !== "location" ? [{ title: "上级", dataIndex: "parent_id", sorter: __N("parent_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
     ...(tab !== "company" ? [{ title: "公司", dataIndex: "company_id", sorter: __N("company_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
     { title: "操作", key: "action", width: 150, render: (_: any, r: any) => (

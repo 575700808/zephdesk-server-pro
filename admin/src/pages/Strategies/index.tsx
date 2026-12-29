@@ -91,7 +91,7 @@ export default function Strategies() {
 
   const columns = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
-    { title: t("strategy.name"), dataIndex: "name" },
+    { title: t("strategy.name"), dataIndex: "name", sorter: __S("name") },
     { title: t("strategy.content"), dataIndex: "content", sorter: __S("content"), ellipsis: true, render: (v: string) => <code style={{ fontSize: 12 }}>{v}</code> },
     { title: t("strategy.remark"), dataIndex: "remark", sorter: __S("remark"), width: 140 },
     {
@@ -156,7 +156,7 @@ export default function Strategies() {
           rowKey="id" size="small" pagination={false} dataSource={bindings}
           columns={[
             { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
-            { title: "peer_id", dataIndex: "peer_id" },
+            { title: "peer_id", dataIndex: "peer_id", sorter: __S("peer_id") },
             { title: "user_id", dataIndex: "user_id", sorter: __S("user_id"), width: 80 },
             { title: "device_group_id", dataIndex: "device_group_id", sorter: __S("device_group_id"), width: 110 },
             {

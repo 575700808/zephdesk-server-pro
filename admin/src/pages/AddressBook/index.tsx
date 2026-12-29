@@ -66,10 +66,10 @@ export default function AddressBook() {
   // ---------------- 条目 ----------------
   const columns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 120 },
-    { title: t("ab.hostname"), dataIndex: "hostname" },
-    { title: t("ab.alias"), dataIndex: "alias" },
-    { title: t("ab.username"), dataIndex: "username" },
-    { title: t("common.platform"), dataIndex: "platform" },
+    { title: t("ab.hostname"), dataIndex: "hostname", sorter: __S("hostname") },
+    { title: t("ab.alias"), dataIndex: "alias", sorter: __S("alias") },
+    { title: t("ab.username"), dataIndex: "username", sorter: __S("username") },
+    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform") },
     {
       title: t("ab.online"), dataIndex: "online", sorter: __B("online"), width: 80,
       render: (v: boolean) => <Tag color={v ? "success" : "default"}>{v ? t("common.online") : t("common.offline")}</Tag>,
@@ -104,7 +104,7 @@ export default function AddressBook() {
   // ---------------- 集合 ----------------
   const colColumns = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 60 },
-    { title: t("ab.alt.collectionName"), dataIndex: "name" },
+    { title: t("ab.alt.collectionName"), dataIndex: "name", sorter: __S("name") },
     { title: t("ab.userId"), dataIndex: "user_id", sorter: __N("user_id"), width: 90 },
     {
       title: t("ab.alt.isShared"), dataIndex: "is_shared", sorter: __B("is_shared"), width: 90,
@@ -154,8 +154,8 @@ export default function AddressBook() {
   // ---------------- 回收站 ----------------
   const trashColumns = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 120 },
-    { title: t("ab.hostname"), dataIndex: "hostname" },
-    { title: t("ab.alias"), dataIndex: "alias" },
+    { title: t("ab.hostname"), dataIndex: "hostname", sorter: __S("hostname") },
+    { title: t("ab.alias"), dataIndex: "alias", sorter: __S("alias") },
     {
       title: t("common.actions"), width: 120,
       render: (_: any, r: any) => (

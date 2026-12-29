@@ -10,6 +10,9 @@ import { useNavigate, Link } from "@umijs/max";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
 
+const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
+const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
+const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Title } = Typography;
 
 export default function Devices() {

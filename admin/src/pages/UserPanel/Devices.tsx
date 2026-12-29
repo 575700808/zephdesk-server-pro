@@ -40,7 +40,7 @@ export default function UserDevices() {
 
   const columns = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 130 },
-    { title: "主机名", dataIndex: "hostname" },
+    { title: "主机名", dataIndex: "hostname", sorter: __S("hostname") },
     { title: "别名", dataIndex: "alias", sorter: __S("alias"), render: (v: string) => v || "-" },
     { title: "系统", dataIndex: "os", sorter: __S("os"), render: (v: string) => v || "-" },
     {
