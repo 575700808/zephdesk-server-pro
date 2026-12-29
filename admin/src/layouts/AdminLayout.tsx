@@ -55,6 +55,7 @@ export default function AdminLayout() {
         { key: "/admin/logs/file", label: t("menu.logs.file") },
         { key: "/admin/logs/alarm", label: t("menu.logs.alarm") },
         { key: "/admin/logs/console", label: t("menu.logs.console") },
+        { key: "/admin/logs/login", label: t("menu.logs.login") },
       ],
     },
     { key: "/admin/users", icon: <TeamOutlined />, label: t("menu.users") },

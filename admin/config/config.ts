@@ -28,6 +28,7 @@ export default defineConfig({
         { path: "/admin/logs/file", component: "@/pages/Logs" },
         { path: "/admin/logs/alarm", component: "@/pages/Logs" },
         { path: "/admin/logs/console", component: "@/pages/Logs" },
+        { path: "/admin/logs/login", component: "@/pages/Logs" },
         { path: "/admin/settings/api-token", component: "@/pages/Settings/ApiToken" },
         { path: "/admin/settings/*", component: "@/pages/Settings" },
         { path: "/admin/strategies", component: "@/pages/Strategies" },

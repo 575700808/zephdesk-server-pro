@@ -16,6 +16,7 @@ export default function Logs() {
     if (p.endsWith("/file")) return "file";
     if (p.endsWith("/alarm")) return "alarm";
     if (p.endsWith("/console")) return "console";
+    if (p.endsWith("/login")) return "login";
     return "conn";
   };
   const [tab, setTab] = useState(tabFromPath());
@@ -105,7 +106,7 @@ export default function Logs() {
     { title: t("common.user"), dataIndex: "user_id", width: 80 },
     { title: t("logs.client"), dataIndex: "client", width: 100 },
     { title: t("logs.ip"), dataIndex: "ip" },
-    { title: "类型", dataIndex: "log_type", width: 90 },
+    { title: t("logs.type"), dataIndex: "log_type", width: 90 },
     { title: t("common.platform"), dataIndex: "platform" },
     { title: t("common.time"), dataIndex: "created_at", render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
