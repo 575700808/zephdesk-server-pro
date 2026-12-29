@@ -29,7 +29,6 @@ export default defineConfig({
         { path: "/admin/logs/alarm", component: "@/pages/Logs" },
         { path: "/admin/logs/console", component: "@/pages/Logs" },
         { path: "/admin/settings/api-token", component: "@/pages/Settings/ApiToken" },
-        { path: "/admin/settings/relay", component: "@/pages/Settings/Relay" },
         { path: "/admin/settings/*", component: "@/pages/Settings" },
         { path: "/admin/strategies", component: "@/pages/Strategies" },
         { path: "/admin/custom-clients", component: "@/pages/CustomClients" },

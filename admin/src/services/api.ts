@@ -173,10 +173,6 @@ export const api = {
   configServer: () => request("/api/admin/config/server"),
   configApp: () => request("/api/admin/config/app"),
 
-  // ---- P5-2 中继管理 ----
-  relayServers: () => request("/api/admin/relay_server/list"),
-  relayServerSave: (b: any) => request("/api/admin/relay_server/save", { method: "POST", body: b }),
-  relayServerDelete: (id: number) => request("/api/admin/relay_server/delete", { method: "POST", body: { id } }),
 
   // ---- API Token (P2) ----
   apiTokens: (p: any = {}) => request(`/api/admin/api_token/list?${qs(p)}`),

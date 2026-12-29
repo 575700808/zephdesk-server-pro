@@ -146,11 +146,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/oidc/save", post(oidc_save))
         .route("/ldap/current", get(ldap_current))
         .route("/ldap/save", post(ldap_save))
-        .route("/relay_server/list", get(relay_server_list))
-        .route("/relay_server/save", post(relay_server_save))
-        .route("/relay_server/delete", post(relay_server_delete))
-        .route("/geoip/status", get(geoip_status))
-        .route("/geoip/lookup", get(geoip_lookup))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let roles = crate::routes::roles::router()
@@ -2436,7 +2431,6 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
     // P5-1：源码包 / 构建任务 → settings.manage
     if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("build_machine/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-2：中继管理 → settings.manage
-    if p.starts_with("relay_server/") || p.starts_with("geoip/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // 地址簿/标签：归到 devices.edit
     if p.starts_with("address_book/") || p.starts_with("ab_collection/") || p.starts_with("ab_peers/")
         || p.starts_with("ab_") || p.starts_with("tag/") {
@@ -3158,82 +3152,4 @@ async fn source_pkg_download(
         }
         Err(_) => (StatusCode::NOT_FOUND, "pkg file missing").into_response(),
     }
-}
-
-// ---------- P5-2a 多中继管理（relay_servers） ----------
-
-#[derive(serde::Deserialize)]
-pub struct RelayServerReq {
-    #[serde(default)] pub id: i64,
-    #[serde(default)] pub host: String,
-    #[serde(default)] pub port: i32,
-    #[serde(default)] pub region: String,
-    #[serde(default)] pub weight: i32,
-    #[serde(default)] pub remark: String,
-    #[serde(default)] pub enabled: Option<bool>,
-}
-
-/// 中继服务器列表
-async fn relay_server_list(State(st): State<AppState>) -> AResult {
-    use sqlx::Row;
-    let rows = sqlx::query(
-        "SELECT id, host, port, region, enabled, weight, remark, created_at, updated_at FROM relay_servers ORDER BY id ASC",
-    ).fetch_all(&st.pool).await?;
-    let list: Vec<Value> = rows.iter().map(|r| json!({
-        "id": r.get::<i64, _>("id"),
-        "host": r.get::<String, _>("host"),
-        "port": r.get::<i32, _>("port"),
-        "region": r.get::<String, _>("region"),
-        "enabled": r.get::<bool, _>("enabled"),
-        "weight": r.get::<i32, _>("weight"),
-        "remark": r.get::<String, _>("remark"),
-        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-        "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
-    })).collect();
-    Ok(ok(json!({ "list": list, "total": list.len() })))
-}
-
-/// 保存中继（新增/更新）
-async fn relay_server_save(State(st): State<AppState>, Json(f): Json<RelayServerReq>) -> AResult {
-    if f.host.trim().is_empty() {
-        return Err(AppError::bad("host 不能为空"));
-    }
-    let port = if f.port <= 0 { 21117 } else { f.port };
-    let weight = if f.weight <= 0 { 100 } else { f.weight };
-    let enabled = f.enabled.unwrap_or(true);
-    if f.id > 0 {
-        sqlx::query(
-            "UPDATE relay_servers SET host=$1, port=$2, region=$3, enabled=$4, weight=$5, remark=$6, updated_at=now() WHERE id=$7",
-        ).bind(&f.host).bind(port).bind(&f.region).bind(enabled).bind(weight).bind(&f.remark).bind(f.id)
-        .execute(&st.pool).await?;
-        Ok(ok(json!({ "id": f.id })))
-    } else {
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO relay_servers (host, port, region, enabled, weight, remark) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-        ).bind(&f.host).bind(port).bind(&f.region).bind(enabled).bind(weight).bind(&f.remark)
-        .fetch_one(&st.pool).await?;
-        Ok(ok(json!({ "id": id })))
-    }
-}
-
-/// 删除中继
-async fn relay_server_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
-    sqlx::query("DELETE FROM relay_servers WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok(json!({ "id": f.id })))
-}
-
-
-// ---------- P5-2b GeoIP 状态 / 查询（调试用） ----------
-
-async fn geoip_status() -> Json<Value> {
-    ok(json!({
-        "available": crate::geoip::is_available(),
-        "source": "DB-IP Lite (CC BY 4.0)"
-    }))
-}
-
-async fn geoip_lookup(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
-    let ip = q.get("ip").cloned().unwrap_or_default();
-    let country = crate::geoip::lookup_country(&ip);
-    ok(json!({ "ip": ip, "country": country }))
 }

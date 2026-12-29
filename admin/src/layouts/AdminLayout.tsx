@@ -73,7 +73,6 @@ export default function AdminLayout() {
       label: t("menu.settings"),
       children: [
         { key: "/admin/settings/server", label: t("menu.settings.server") },
-        { key: "/admin/settings/relay", label: t("menu.settings.relay") },
         { key: "/admin/settings/blacklist", label: t("menu.settings.blacklist") },
         { key: "/admin/settings/api-token", label: t("menu.settings.apiToken") },
       ],
