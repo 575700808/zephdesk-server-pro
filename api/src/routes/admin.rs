@@ -1,3 +1,4 @@
+use sqlx::Row;
 use std::collections::HashMap;
 use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
@@ -754,9 +755,25 @@ async fn audit_file_delete(State(st): State<AppState>, Json(f): Json<IdForm>) ->
 async fn login_log_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
     let (p, s) = pagination(&q);
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM login_logs").fetch_one(&st.pool).await?;
-    let rows = sqlx::query_as::<_, LoginLog>("SELECT * FROM login_logs ORDER BY id DESC LIMIT $1 OFFSET $2")
+    let rows = sqlx::query(
+        "SELECT l.*, u.username FROM login_logs l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT $1 OFFSET $2")
         .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
-    Ok(ok(page(rows, total, p, s)))
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "user_id": r.get::<i64, _>("user_id"),
+        "username": r.get::<Option<String>, _>("username").unwrap_or_default(),
+        "client": r.get::<String, _>("client"),
+        "device_id": r.get::<String, _>("device_id"),
+        "uuid": r.get::<String, _>("uuid"),
+        "ip": r.get::<String, _>("ip"),
+        "log_type": r.get::<String, _>("type"),
+        "platform": r.get::<String, _>("platform"),
+        "user_token_id": r.get::<i64, _>("user_token_id"),
+        "is_deleted": r.get::<i16, _>("is_deleted"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })).collect();
+    Ok(ok(page(list, total, p, s)))
 }
 
 async fn login_log_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {

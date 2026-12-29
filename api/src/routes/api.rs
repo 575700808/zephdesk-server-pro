@@ -169,10 +169,8 @@ async fn login(
         "ios".to_string()
     } else if ua_lower.contains("linux") {
         "linux".to_string()
-    } else if ua.contains("Mozilla") {
-        "web".to_string()
     } else {
-        f.device_info.os.clone()
+        "unknown".to_string()
     };
     let ip = headers.get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())

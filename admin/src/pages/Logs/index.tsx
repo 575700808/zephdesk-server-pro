@@ -107,11 +107,10 @@ export default function Logs() {
   const logColumns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: t("common.user"), dataIndex: "username", sorter: __S("username"), width: 100, render: (v: string, r: any) => v || `#${r.user_id}` },
-    { title: t("logs.client"), dataIndex: "client", sorter: __S("client"), width: 100 },
-    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
+        { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
     { title: t("logs.type"), dataIndex: "log_type", sorter: __S("log_type"), width: 90 },
-    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform") },
-    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform"), width: 110, render: (v: string) => ({ windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iPhone/iPad", web: "Web 浏览器", unknown: "未知" } as any)[v] || v || "-" },
+        { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
   return (
