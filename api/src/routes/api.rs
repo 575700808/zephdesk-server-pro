@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use axum::{
+    extract::ConnectInfo,
     extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
@@ -128,6 +129,7 @@ pub struct DeviceInfo {
 async fn login(
     State(st): State<AppState>,
     headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(f): Json<LoginForm>,
 ) -> Result<Json<Value>, AppError> {
     let user = sqlx::query_as::<_, User>(
@@ -146,16 +148,21 @@ async fn login(
         return Err(AppError::bad("UserDisabled"));
     }
 
-    let client = headers
-        .get("referer")
-        .map(|_| "webclient".to_string())
-        .unwrap_or_else(|| {
-            if f.device_info.client_type.is_empty() {
-                "app".to_string()
-            } else {
-                f.device_info.client_type.clone()
-            }
-        });
+    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let client = if headers.get("referer").is_some() || ua.contains("Mozilla") {
+        "webclient".to_string()
+    } else if f.device_info.client_type.is_empty() {
+        "app".to_string()
+    } else {
+        f.device_info.client_type.clone()
+    };
+    let ip = headers.get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
+        .unwrap_or_else(|| peer.ip().to_string());
 
     let now = chrono::Utc::now().timestamp();
     let exp = now + 7 * 24 * 3600;
@@ -179,7 +186,7 @@ async fn login(
     .bind(&client)
     .bind(&f.id)
     .bind(&f.uuid)
-    .bind("127.0.0.1")
+    .bind(&ip)
     .bind("account")
     .bind(&f.device_info.os)
     .execute(&st.pool)
