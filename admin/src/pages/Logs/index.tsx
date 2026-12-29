@@ -2,11 +2,23 @@ import React, { useEffect, useState, useCallback } from "react";
 import { Card, Table, Tag, Button, Space, Tabs, message, Popconfirm, Input, Modal, Select } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
+import { useLocation, useNavigate } from "@umijs/max";
 import { useI18n } from "@/i18n";
 
 export default function Logs() {
   const { t } = useI18n();
-  const [tab, setTab] = useState("conn");
+  const location = useLocation();
+  const navigate = useNavigate();
+  // 菜单是 4 条独立路由（/admin/logs/connection|file|alarm|console），组件共用，
+  // 所以 tab 必须从 URL 推出来，否则点「文件」也会显示「连接」的表。
+  const tabFromPath = () => {
+    const p = location.pathname || "";
+    if (p.endsWith("/file")) return "file";
+    if (p.endsWith("/alarm")) return "alarm";
+    if (p.endsWith("/console")) return "console";
+    return "conn";
+  };
+  const [tab, setTab] = useState(tabFromPath());
   const [list, setList] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -30,6 +42,7 @@ export default function Logs() {
     finally { setLoading(false); }
   }, [tab]);
 
+  useEffect(() => { setTab(tabFromPath()); }, [location.pathname]);
   useEffect(() => { load(tab); }, [tab, load]);
 
   const connColumns: any[] = [
@@ -100,7 +113,7 @@ export default function Logs() {
   return (
     <div>
       <Card size="small" title={t("logs.title")} extra={<Button icon={<ReloadOutlined />} onClick={() => load()} />}>
-        <Tabs activeKey={tab} onChange={setTab}
+        <Tabs activeKey={tab} onChange={(k) => { setTab(k); const url = `/admin/logs/${k === "conn" ? "connection" : k}`; navigate(url); }}
           items={[
             { key: "conn", label: t("logs.connection") },
             { key: "file", label: t("logs.file") },
