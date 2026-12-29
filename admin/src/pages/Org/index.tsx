@@ -9,7 +9,7 @@ const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("rd-t
 const apiCall = (path: string, opts: any = {}) =>
   fetch(path, { method: opts.method || "GET", headers: { "Content-Type": "application/json", ...authHeaders() }, body: opts.body ? JSON.stringify(opts.body) : undefined }).then(r => r.json());
 
-type TabKey = "company" | "department" | "location";
+type TabKey = "company" | "department";
 
 export default function OrgPage() {
   const [tab, setTab] = useState<TabKey>("company");
@@ -20,7 +20,7 @@ export default function OrgPage() {
   const [companies, setCompanies] = useState<any[]>([]);
   const [form] = Form.useForm();
 
-  const pathMap: Record<TabKey, string> = { company: "company", department: "department", location: "location" };
+  const pathMap: Record<TabKey, string> = { company: "company", department: "department" };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,7 +53,7 @@ export default function OrgPage() {
   const columns: any[] = [
     { title: "ID", dataIndex: "id", sorter: __N("id"), width: 70 },
     { title: "名称", dataIndex: "name", sorter: __S("name") },
-    ...(tab !== "location" ? [{ title: "上级", dataIndex: "parent_id", sorter: __N("parent_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
+    { title: "上级", dataIndex: "parent_id", sorter: __N("parent_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" },
     ...(tab !== "company" ? [{ title: "公司", dataIndex: "company_id", sorter: __N("company_id"), width: 100, render: (v: number) => v ? <Tag>#{v}</Tag> : "-" }] : []),
     { title: "操作", key: "action", width: 150, render: (_: any, r: any) => (
       <Space size={8}>
@@ -70,17 +70,16 @@ export default function OrgPage() {
 
   return (
     <div>
-      <Card size="small" title="组织架构（公司 / 部门 / 位置）"
+      <Card size="small" title="组织架构（公司 / 部门）"
         extra={<Space><Button icon={<ReloadOutlined />} onClick={load} /><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增</Button></Space>}>
         <Tabs activeKey={tab} onChange={(k) => setTab(k as TabKey)} items={[
           { key: "company", label: "公司/分公司" },
           { key: "department", label: "部门" },
-          { key: "location", label: "位置" },
         ]} />
         <Table columns={columns} dataSource={list} rowKey="id" size="small" loading={loading} pagination={false} />
       </Card>
 
-      <Modal title={`${editing ? "编辑" : "新增"}${tab === "company" ? "公司" : tab === "department" ? "部门" : "位置"}`} open={open} onCancel={() => setOpen(false)} onOk={submit}>
+      <Modal title={`${editing ? "编辑" : "新增"}${tab === "company" ? "公司" : "部门"}`} open={open} onCancel={() => setOpen(false)} onOk={submit}>
         <Form form={form} layout="vertical">
           <Form.Item name="name" label="名称" rules={[{ required: true, message: "请输入名称" }]}><Input /></Form.Item>
           {tab !== "company" && (

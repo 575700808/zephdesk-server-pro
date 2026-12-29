@@ -32,7 +32,6 @@ export default function Users() {
   const [roles, setRoles] = useState<any[]>([]);
   const [companies, setCompanies] = useState<any[]>([]);
   const [depts, setDepts] = useState<any[]>([]);
-  const [locs, setLocs] = useState<any[]>([]);
   useEffect(() => {
     fetch("/api/admin/role/list?page=1&page_size=100", { headers: { Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` } })
       .then(r => r.json()).then(res => { if (res.code === 0) setRoles(res.data.list || []); }).catch(() => {});
@@ -40,8 +39,6 @@ export default function Users() {
       .then(r => r.json()).then(res => { if (res.code === 0) setCompanies(res.data.list || []); }).catch(() => {});
     fetch("/api/admin/department/list?page=1&page_size=100", { headers: { Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` } })
       .then(r => r.json()).then(res => { if (res.code === 0) setDepts(res.data.list || []); }).catch(() => {});
-    fetch("/api/admin/location/list?page=1&page_size=100", { headers: { Authorization: `Bearer ${localStorage.getItem("rd-token") || ""}` } })
-      .then(r => r.json()).then(res => { if (res.code === 0) setLocs(res.data.list || []); }).catch(() => {});
   }, []);
 
   const openCreate = () => { setEditing(null); form.resetFields(); setOpen(true); };
@@ -106,9 +103,6 @@ export default function Users() {
           </Form.Item>
           <Form.Item name="department_id" label="部门">
             <Select allowClear placeholder="无" options={depts.map((d: any) => ({ value: d.id, label: d.name }))} />
-          </Form.Item>
-          <Form.Item name="location_id" label="位置">
-            <Select allowClear placeholder="无" options={locs.map((l: any) => ({ value: l.id, label: l.name }))} />
           </Form.Item>
           <Form.Item name="status" label={t("common.status")} initialValue={1}>
             <Select options={[{ value: 1, label: t("common.enabled") }, { value: 2, label: t("common.disabled") }]} />
