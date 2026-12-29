@@ -46,10 +46,6 @@ pub async fn web_service(State(st): State<AppState>, req: Request) -> Response {
     }
 }
 
-fn js_esc(v: &str) -> String {
-    v.replace('\\', "\\\\").replace('\'', "\\'")
-}
-
 fn mime_for(p: &str) -> &'static str {
     let lower = p.to_lowercase();
     if lower.ends_with(".html") {
@@ -93,30 +89,27 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
                 }
             }
             let mut cfg = String::new();
-            if !st.cfg.id_server.is_empty() {
-                cfg.push_str(&format!("custom-rendezvous-server={}\n", st.cfg.id_server));
-            }
-            if !st.cfg.relay_server.is_empty() {
-                cfg.push_str(&format!("relay-server={}\n", st.cfg.relay_server));
-            }
-            if !st.cfg.api_server.is_empty() {
-                cfg.push_str(&format!("api-server={}\n", st.cfg.api_server));
-            }
-            if !eff_key.is_empty() {
-                cfg.push_str(&format!("key={}\n", eff_key));
-            }
             cfg.push_str("app-name=ZephDesk\n");
-            cfg.push_str("local-assets=Y\n");
+            let has_any = !st.cfg.id_server.is_empty()
+                || !st.cfg.relay_server.is_empty()
+                || !st.cfg.api_server.is_empty()
+                || !eff_key.is_empty();
+            if has_any {
+                cfg.push_str("\n[override-settings]\n");
+                if !st.cfg.id_server.is_empty() {
+                    cfg.push_str(&format!("custom-rendezvous-server={}\n", st.cfg.id_server));
+                }
+                if !st.cfg.relay_server.is_empty() {
+                    cfg.push_str(&format!("relay-server={}\n", st.cfg.relay_server));
+                }
+                if !st.cfg.api_server.is_empty() {
+                    cfg.push_str(&format!("api-server={}\n", st.cfg.api_server));
+                }
+                if !eff_key.is_empty() {
+                    cfg.push_str(&format!("key={}\n", eff_key));
+                }
+            }
             html = html.replace("{{CUSTOM_CONFIG}}", &cfg);
-            // 预写 WebClient 服务器选项（服务端下发，用户零手填；每次加载都覆盖，实现服务端托管）
-            let prefill = format!(
-                "<script>(function(){{var cfg={{'custom-rendezvous-server':'{}','relay-server':'{}','api-server':'{}','key':'{}'}};for (var k in cfg) {{ try {{ localStorage.setItem('wc-option:flutter:local:'+k, cfg[k]); localStorage.setItem('wc-option:local:'+k, cfg[k]); }} catch(e) {{}} }} }});</script>\n",
-                js_esc(&st.cfg.id_server),
-                js_esc(&st.cfg.relay_server),
-                js_esc(&st.cfg.api_server),
-                js_esc(&eff_key)
-            );
-            html = html.replace("</head>", &format!("{}\n</head>", prefill));
             (
                 StatusCode::OK,
                 [
