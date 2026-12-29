@@ -46,6 +46,10 @@ pub async fn web_service(State(st): State<AppState>, req: Request) -> Response {
     }
 }
 
+fn js_esc(v: &str) -> String {
+    v.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
 fn mime_for(p: &str) -> &'static str {
     let lower = p.to_lowercase();
     if lower.ends_with(".html") {
@@ -78,6 +82,16 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
     let path = format!("{}/index.html", st.cfg.web_dir);
     match tokio::fs::read_to_string(&path).await {
         Ok(mut html) => {
+            // key 兜底：KEY 环境变量为空时回退 KEY_FILE / /data/id_ed25519.pub（与 admin.rs hbbs_public_key 同源）
+            let mut eff_key = st.cfg.key.clone();
+            if eff_key.is_empty() {
+                for cand in ["/data/id_ed25519.pub", "/app/data/id_ed25519.pub"] {
+                    if let Ok(t) = std::fs::read_to_string(cand) {
+                        let t = t.trim().to_string();
+                        if !t.is_empty() { eff_key = t; break; }
+                    }
+                }
+            }
             let mut cfg = String::new();
             if !st.cfg.id_server.is_empty() {
                 cfg.push_str(&format!("custom-rendezvous-server={}\n", st.cfg.id_server));
@@ -88,12 +102,21 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
             if !st.cfg.api_server.is_empty() {
                 cfg.push_str(&format!("api-server={}\n", st.cfg.api_server));
             }
-            if !st.cfg.key.is_empty() {
-                cfg.push_str(&format!("key={}\n", st.cfg.key));
+            if !eff_key.is_empty() {
+                cfg.push_str(&format!("key={}\n", eff_key));
             }
             cfg.push_str("app-name=ZephDesk\n");
             cfg.push_str("local-assets=Y\n");
             html = html.replace("{{CUSTOM_CONFIG}}", &cfg);
+            // 预写 WebClient 服务器选项（服务端下发，用户零手填；每次加载都覆盖，实现服务端托管）
+            let prefill = format!(
+                "<script>(function(){{var cfg={{'custom-rendezvous-server':'{}','relay-server':'{}','api-server':'{}','key':'{}'}};for (var k in cfg) {{ try {{ localStorage.setItem('wc-option:flutter:local:'+k, cfg[k]); localStorage.setItem('wc-option:local:'+k, cfg[k]); }} catch(e) {{}} }} }});</script>\n",
+                js_esc(&st.cfg.id_server),
+                js_esc(&st.cfg.relay_server),
+                js_esc(&st.cfg.api_server),
+                js_esc(&eff_key)
+            );
+            html = html.replace("</head>", &format!("{}\n</head>", prefill));
             (
                 StatusCode::OK,
                 [

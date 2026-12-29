@@ -360,11 +360,23 @@ async fn user_list(State(st): State<AppState>, Query(q): Query<HashMap<String, S
         .bind((p - 1) * s)
         .fetch_all(&st.pool)
         .await?;
+    let dev_counts: std::collections::HashMap<i64, i64> = sqlx::query(
+        "SELECT user_id, count(*) FROM peers GROUP BY user_id",
+    )
+    .fetch_all(&st.pool)
+    .await?
+    .into_iter()
+    .filter_map(|r| {
+        let uid: i64 = r.get("user_id");
+        let c: i64 = r.get("count");
+        Some((uid, c))
+    })
+    .collect();
     let list: Vec<Value> = rows
         .iter()
         .map(|u| json!({"id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
             "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id,
-            "remark": u.remark, "created_at": u.created_at, "updated_at": u.updated_at}))
+            "remark": u.remark, "created_at": u.created_at, "updated_at": u.updated_at, "devices_count": dev_counts.get(&u.id).copied().unwrap_or(0)}))
         .collect();
     Ok(ok(page(list, total, p, s)))
 }

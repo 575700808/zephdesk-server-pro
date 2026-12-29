@@ -58,6 +58,7 @@ export default function Users() {
     { title: t("common.id"), dataIndex: "id", width: 70, sorter: (a: any, b: any) => a.id - b.id },
     { title: t("users.username"), dataIndex: "username", sorter: (a: any, b: any) => String(a.username || "").localeCompare(String(b.username || "")) },
     { title: t("users.email"), dataIndex: "email", sorter: (a: any, b: any) => String(a.email || "").localeCompare(String(b.email || "")) },
+    { title: t("users.devices"), dataIndex: "devices_count", width: 90, sorter: (a: any, b: any) => (a.devices_count || 0) - (b.devices_count || 0) },
     { title: t("users.nickname"), dataIndex: "nickname", sorter: (a: any, b: any) => String(a.nickname || "").localeCompare(String(b.nickname || "")) },
     {
       title: t("users.isAdmin"), dataIndex: "is_admin", width: 90,
