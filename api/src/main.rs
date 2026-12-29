@@ -4,7 +4,6 @@ mod models;
 mod perm;
 mod routes;
 mod crypto;
-mod ssh_exec;
 mod build_worker;
 mod state;
 mod token;

@@ -51,7 +51,6 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/013_branding.sql"),
     include_str!("../migrations/014_p5_1.sql"),
     include_str!("../migrations/015_build_builder.sql"),
-    include_str!("../migrations/016_build_machines.sql"),
     include_str!("../migrations/017_build_artifacts.sql"),
     include_str!("../migrations/018_server_upgrades.sql"),
     include_str!("../migrations/019_github_config.sql"),

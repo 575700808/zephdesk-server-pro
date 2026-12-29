@@ -128,11 +128,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/build_job/detail/{id}", get(build_job_detail))
         .route("/build_job/delete", post(build_job_delete))
         .route("/build_job/download/{id}", get(build_job_download))
-        .route("/build_machine/list", get(build_machine_list))
-        .route("/build_machine/save", post(build_machine_save))
-        .route("/build_machine/delete", post(build_machine_delete))
-        .route("/build_machine/test", post(build_machine_test))
-        .route("/build_machine/check_env", post(build_machine_check_env))
         .route("/server_upgrade/list", get(server_upgrade_list))
         .route("/server_upgrade/create", post(server_upgrade_create))
         .route("/server_upgrade/detail/{id}", get(server_upgrade_detail))
@@ -2432,7 +2427,7 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
     // 品牌设置（白标）
     if p.starts_with("branding/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-1：源码包 / 构建任务 → settings.manage
-    if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("build_machine/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
+    if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
     if p.starts_with("github/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-2：中继管理 → settings.manage
     // 地址簿/标签：归到 devices.edit
@@ -2871,112 +2866,6 @@ async fn build_job_download(
     }
 }
 
-// ==================== P5-1 构建机配置（本地自建 SSH） ====================
-
-#[derive(serde::Deserialize)]
-pub struct MachineReq {
-    #[serde(default)] pub id: i64,
-    #[serde(default)] pub name: String,
-    #[serde(default)] pub kind: String,
-    #[serde(default)] pub host: String,
-    #[serde(default)] pub port: i32,
-    #[serde(default)] pub username: String,
-    #[serde(default)] pub password: String,
-    #[serde(default)] pub enabled: Option<bool>,
-}
-
-/// 构建机列表
-async fn build_machine_list(State(st): State<AppState>) -> AResult {
-    use sqlx::Row;
-    let rows = sqlx::query(
-        "SELECT id, name, kind, host, port, username, enabled, is_active, last_check, last_check_at, created_at FROM build_machines ORDER BY id ASC",
-    ).fetch_all(&st.pool).await?;
-    let list: Vec<Value> = rows.iter().map(|r| json!({
-        "id": r.get::<i64, _>("id"),
-        "name": r.get::<String, _>("name"),
-        "kind": r.get::<String, _>("kind"),
-        "host": r.get::<String, _>("host"),
-        "port": r.get::<i32, _>("port"),
-        "username": r.get::<String, _>("username"),
-        "enabled": r.get::<bool, _>("enabled"),
-        "is_active": r.get::<bool, _>("is_active"),
-        "last_check": r.get::<String, _>("last_check"),
-        "last_check_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_check_at"),
-        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-    })).collect();
-    Ok(ok(json!({ "list": list, "total": list.len() })))
-}
-
-/// 保存构建机（新增/更新）
-async fn build_machine_save(State(st): State<AppState>, Json(f): Json<MachineReq>) -> AResult {
-    let kind = if f.kind.is_empty() { "windows".to_string() } else { f.kind.clone() };
-    let port = if f.port <= 0 { 22 } else { f.port };
-    let enabled = f.enabled.unwrap_or(true);
-    if f.id > 0 {
-        let pwd = crate::crypto::encrypt_password(&f.password);
-        sqlx::query(
-            "UPDATE build_machines SET name=$1, kind=$2, host=$3, port=$4, username=$5, password=CASE WHEN $6='' THEN password ELSE $6 END, enabled=$7, updated_at=now() WHERE id=$8",
-        ).bind(&f.name).bind(&kind).bind(&f.host).bind(port).bind(&f.username).bind(&pwd).bind(enabled).bind(f.id)
-        .execute(&st.pool).await?;
-        Ok(ok(json!({ "id": f.id })))
-    } else {
-        let pwd = crate::crypto::encrypt_password(&f.password);
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO build_machines (name, kind, host, port, username, password, enabled) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-        ).bind(&f.name).bind(&kind).bind(&f.host).bind(port).bind(&f.username).bind(&pwd).bind(enabled)
-        .fetch_one(&st.pool).await?;
-        Ok(ok(json!({ "id": id })))
-    }
-}
-
-/// 删除构建机
-async fn build_machine_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
-    sqlx::query("DELETE FROM build_machines WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok(json!({ "id": f.id })))
-}
-
-/// 测试连接（SSH 到构建机）
-async fn build_machine_test(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
-    use sqlx::Row;
-    let row = sqlx::query(
-        "SELECT host, port, username, password FROM build_machines WHERE id = $1",
-    ).bind(f.id).fetch_optional(&st.pool).await?
-    .ok_or_else(|| AppError::not_found("build machine not found"))?;
-    let conn = crate::ssh_exec::MachineConn {
-        host: row.get("host"), port: row.get("port"),
-        username: row.get("username"), password: crate::crypto::decrypt_password(&row.get::<String, _>("password")),
-    };
-    match crate::ssh_exec::test_conn(&conn).await {
-        Ok(msg) => {
-            sqlx::query("UPDATE build_machines SET last_check=$1, last_check_at=now() WHERE id=$2")
-                .bind(&msg).bind(f.id).execute(&st.pool).await?;
-            Ok(ok(json!({ "ok": true, "message": msg })))
-        }
-        Err(e) => {
-            sqlx::query("UPDATE build_machines SET last_check=$1, last_check_at=now() WHERE id=$2")
-                .bind(&e).bind(f.id).execute(&st.pool).await?;
-            Ok(ok(json!({ "ok": false, "message": e })))
-        }
-    }
-}
-
-/// 环境自检（探测 flutter/rustc/cargo/cl）
-async fn build_machine_check_env(State(st): State<AppState>, Json(f): Json<IdReq>) -> AResult {
-    use sqlx::Row;
-    let row = sqlx::query(
-        "SELECT host, port, username, password, kind FROM build_machines WHERE id = $1",
-    ).bind(f.id).fetch_optional(&st.pool).await?
-    .ok_or_else(|| AppError::not_found("build machine not found"))?;
-    let conn = crate::ssh_exec::MachineConn {
-        host: row.get("host"), port: row.get("port"),
-        username: row.get("username"), password: crate::crypto::decrypt_password(&row.get::<String, _>("password")),
-    };
-    let kind: String = row.get("kind");
-    match crate::ssh_exec::check_env(&conn, &kind).await {
-        Ok(txt) => Ok(ok(json!({ "ok": true, "detail": txt }))),
-        Err(e) => Ok(ok(json!({ "ok": false, "detail": e }))),
-    }
-}
 
 // ==================== P5-1 服务端升级（hbbs / api） ====================
 
