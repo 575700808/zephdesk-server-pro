@@ -1,11 +1,11 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
-  Card, Form, Input, Button, message, Upload, Space, Table, Tag, Modal,
+  Card, Form, Input, Button, message, Upload, Space, Table, Tag,
   Typography, Popconfirm, Select, Alert, Progress, Row, Col, Switch,
 } from "antd";
 import {
   UploadOutlined, ReloadOutlined, PlusOutlined, DownloadOutlined,
-  ThunderboltOutlined, DeleteOutlined, CheckOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 
 const { Text, Title } = Typography;
@@ -59,10 +59,6 @@ function legacyCopy(text: string): boolean {
   } catch { return false; }
 }
 
-interface Pkg {
-  id: number; kind: string; version: string; filename: string;
-  sha256: string; size_bytes: number; is_active: boolean; created_at: string;
-}
 
 interface Job {
   id: number; brand_name: string; platform: string; builder: string; status: string;
@@ -77,16 +73,8 @@ const STATUS_LABEL: Record<string, string> = {
   queued: "排队中", running: "构建中", success: "成功", failed: "失败",
 };
 
-function fmtSize(n: number) {
-  if (!n) return "-";
-  const kb = n / 1024;
-  if (kb < 1024) return kb.toFixed(1) + " KB";
-  return (kb / 1024).toFixed(1) + " MB";
-}
-
 export default function CustomClientsPage() {
   const [form] = Form.useForm();
-  const [pkgs, setPkgs] = useState<Pkg[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(false);
   const [iconData, setIconData] = useState<string>("");
@@ -94,16 +82,11 @@ export default function CustomClientsPage() {
   const [ghSaving, setGhSaving] = useState(false);
   const [ghGenKey, setGhGenKey] = useState(false);
   const [genText, setGenText] = useState<string>("");
-  const [uploading, setUploading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, j] = await Promise.all([
-        apiCall("/api/admin/source_pkg/list?kind=client"),
-        apiCall("/api/admin/build_job/list?current=1&page_size=50"),
-      ]);
-      if (p.code === 0) setPkgs((p.data.list || []).filter((x: any) => x.kind === "client"));
+      const j = await apiCall("/api/admin/build_job/list?current=1&page_size=50");
       if (j.code === 0) setJobs(j.data.list || []);
     } catch (e: any) { message.error(e.message); }
     finally { setLoading(false); }
@@ -125,38 +108,6 @@ export default function CustomClientsPage() {
       }
     }).catch(() => {});
   }, [load]);
-
-  const onUploadPkg = async (file: File, kind: string) => {
-    if (file.size > 200 * 1024 * 1024) {
-      message.error("文件超过 200MB 限制");
-      return false;
-    }
-    setUploading(true);
-    try {
-      const b64 = await b64FromFile(file);
-      const version = kind === "client" ? "1.5.5" : "1.1.16";
-      const r = await apiCall("/api/admin/source_pkg/upload", {
-        method: "POST",
-        body: { kind, version, filename: file.name, data_base64: b64 },
-      });
-      if (r.code === 0) { message.success("源码包上传成功"); load(); }
-      else message.error(r.message || "上传失败");
-    } catch (e: any) { message.error(e.message); }
-    finally { setUploading(false); }
-    return false;
-  };
-
-  const setActive = async (id: number) => {
-    const r = await apiCall("/api/admin/source_pkg/activate", { method: "POST", body: { id } });
-    if (r.code === 0) { message.success("已设为当前"); load(); }
-    else message.error(r.message || "失败");
-  };
-
-  const delPkg = async (id: number) => {
-    const r = await apiCall("/api/admin/source_pkg/delete", { method: "POST", body: { id } });
-    if (r.code === 0) { message.success("已删除"); load(); }
-    else message.error(r.message || "删除失败");
-  };
 
   const doGenerate = async () => {
     const v = await form.validateFields().catch(() => null);
@@ -201,30 +152,6 @@ export default function CustomClientsPage() {
 
 
 
-  const pkgCols: any[] = [
-    { title: "ID", dataIndex: "id", width: 60 },
-    {
-      title: "类型", dataIndex: "kind", width: 100,
-      render: (k: string) => <Tag color={k === "client" ? "blue" : "purple"}>{k === "client" ? "客户端" : "server"}</Tag>,
-    },
-    { title: "版本", dataIndex: "version", width: 90 },
-    { title: "文件名", dataIndex: "filename", ellipsis: true },
-    { title: "大小", dataIndex: "size_bytes", width: 90, render: (n: number) => fmtSize(n) },
-    {
-      title: "当前", dataIndex: "is_active", width: 90,
-      render: (v: boolean, r: Pkg) => v
-        ? <Tag color="green"><CheckOutlined /> 使用中</Tag>
-        : <Button size="small" onClick={() => setActive(r.id)}>设为当前</Button>,
-    },
-    {
-      title: "操作", key: "action", width: 100,
-      render: (_: any, r: Pkg) => (
-        <Popconfirm title="确认删除？" onConfirm={() => delPkg(r.id)}>
-          <a style={{ color: "#ff4d4f" }}>删除</a>
-        </Popconfirm>
-      ),
-    },
-  ];
 
 
   const jobCols: any[] = [
@@ -279,18 +206,6 @@ export default function CustomClientsPage() {
 
   return (
     <div>
-            <Card size="small" title="客户端源码包"
-        extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
-        <Alert type="info" showIcon style={{ marginBottom: 10 }}
-          message="上传 rustdesk 客户端源码包 → 选中品牌与配置生成客户端安装包。服务端（hbbs）升级请到「服务端升级」页面。" />
-        <Space wrap style={{ marginBottom: 10 }}>
-          <Upload beforeUpload={(f) => onUploadPkg(f as File, "client")} showUploadList={false} accept=".zip,.tar.gz,.tgz">
-            <Button icon={<UploadOutlined />} loading={uploading}>上传客户端源码包</Button>
-          </Upload>
-        </Space>
-        <Table columns={pkgCols} dataSource={pkgs} rowKey="id" size="small" pagination={false} loading={loading} />
-      </Card>
-
       <Card size="small" title="生成自定义客户端" style={{ marginTop: 16 }}>
         <Form form={form} layout="vertical">
           <Row gutter={16}>
