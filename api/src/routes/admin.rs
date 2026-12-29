@@ -92,6 +92,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/audit_conn/remark", post(audit_conn_remark))
         .route("/audit_conn/close", post(audit_conn_close))
         .route("/audit_console/list", get(audit_console_list))
+        .route("/audit_console/activity", get(console_activity_list))
         .route("/audit_console/delete", post(audit_console_delete))
         .route("/audit_console/add", post(audit_console_add))
         .route("/risk_rule/list", get(risk_rule_list))
@@ -146,9 +147,11 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/github/current", get(github_current))
         .route("/github/save", post(github_save))
         .route("/github/gen_ssh_key", post(github_gen_ssh_key))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), audit_action_middleware))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let roles = crate::routes::roles::router()
+        .layer(axum::middleware::from_fn_with_state(state.clone(), audit_action_middleware))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     public.merge(protected.merge(roles))
@@ -2243,6 +2246,92 @@ async fn require(st: &AppState, headers: &HeaderMap) -> Result<User, AppError> {
 
 
 /// admin 鉴权中间件：校验 Authorization Bearer token（JWT 或 user_tokens 表）
+async fn audit_action_middleware(
+    State(st): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let headers = req.headers().clone();
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
+        .or_else(|| req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|a| a.0.ip().to_string()))
+        .unwrap_or_default();
+    let resp = next.run(req).await;
+    let skip = path.ends_with("/login")
+        || path.ends_with("/logout")
+        || path.contains("/audit_console")
+        || path.contains("/build_job/list")
+        || path.ends_with("/list");
+    if method == axum::http::Method::POST && resp.status().is_success() && !skip {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let action = if segs.len() >= 2 {
+            format!("{}/{}", segs[segs.len() - 2], segs[segs.len() - 1])
+        } else {
+            path.clone()
+        };
+        let detail = path.replacen("/api/admin/", "", 1);
+        let uid = current_uid(&st, &headers).await.unwrap_or(0);
+        let _ = sqlx::query(
+            "INSERT INTO audit_consoles (user_id, action, detail, ip) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(uid)
+        .bind(&action)
+        .bind(&detail)
+        .bind(&ip)
+        .execute(&st.pool)
+        .await;
+    }
+    resp
+}
+
+async fn console_activity_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let (p, s) = pagination(&q);
+    let total: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM audit_consoles) + (SELECT count(*) FROM login_logs WHERE client = 'web-console')",
+    )
+    .fetch_one(&st.pool)
+    .await?;
+    let rows = sqlx::query(
+        "SELECT src, id, user_id, username, action, detail, ip, created_at FROM (
+            SELECT 'ac' AS src, ac.id, ac.user_id, u.username, ac.action, ac.detail, ac.ip, ac.created_at
+            FROM audit_consoles ac LEFT JOIN users u ON u.id = ac.user_id
+            UNION ALL
+            SELECT 'lg' AS src, l.id, l.user_id, u.username, '登录' AS action,
+                   ('平台 ' || CASE WHEN l.platform = '' THEN '未知' ELSE l.platform END || '，类型 ' || l.type) AS detail,
+                   l.ip, l.created_at
+            FROM login_logs l LEFT JOIN users u ON u.id = l.user_id
+            WHERE l.client = 'web-console'
+        ) t ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s)
+    .bind((p - 1) * s)
+    .fetch_all(&st.pool)
+    .await?;
+    let list: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "src": r.get::<String, _>("src"),
+                "id": r.get::<i64, _>("id"),
+                "user_id": r.get::<i64, _>("user_id"),
+                "username": r.get::<Option<String>, _>("username").unwrap_or_default(),
+                "action": r.get::<String, _>("action"),
+                "detail": r.get::<String, _>("detail"),
+                "ip": r.get::<String, _>("ip"),
+                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            })
+        })
+        .collect();
+    Ok(ok(page(list, total, p, s)))
+}
+
 async fn auth_middleware(
     State(st): State<AppState>,
     req: axum::extract::Request,

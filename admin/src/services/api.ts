@@ -131,6 +131,7 @@ export const api = {
   auditConnRemark: (id: number, remark: string) => request("/api/admin/audit_conn/remark", { method: "POST", body: { id, remark } }),
   auditConnClose: (id: number) => request("/api/admin/audit_conn/close", { method: "POST", body: { id } }),
   auditConsole: (p: any = {}) => request(`/api/admin/audit_console/list?${qs(p)}`),
+  consoleActivity: (p: any = {}) => request(`/api/admin/audit_console/activity?${qs(p)}`),
   auditConsoleAdd: (b: any) => request("/api/admin/audit_console/add", { method: "POST", body: b }),
   auditConsoleDelete: (id: number) => request("/api/admin/audit_console/delete", { method: "POST", body: { id } }),
   riskRules: () => request("/api/admin/risk_rule/list"),
