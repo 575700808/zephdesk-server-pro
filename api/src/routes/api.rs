@@ -112,7 +112,7 @@ pub struct LoginForm {
     pub id: String,
     #[serde(default)]
     pub uuid: String,
-    #[serde(default)]
+    #[serde(default, alias = "deviceInfo")]
     pub device_info: DeviceInfo,
 }
 
