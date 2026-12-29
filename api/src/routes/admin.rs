@@ -2304,7 +2304,14 @@ async fn console_activity_list(State(st): State<AppState>, Query(q): Query<HashM
             FROM audit_consoles ac LEFT JOIN users u ON u.id = ac.user_id
             UNION ALL
             SELECT 'lg' AS src, l.id, l.user_id, u.username, '登录' AS action,
-                   ('平台 ' || CASE WHEN l.platform = '' THEN '未知' ELSE l.platform END || '，类型 ' || l.type) AS detail,
+                   CASE l.platform
+                       WHEN 'windows' THEN 'Web 控制台（Windows）'
+                       WHEN 'macos' THEN 'Web 控制台（macOS）'
+                       WHEN 'linux' THEN 'Web 控制台（Linux）'
+                       WHEN 'android' THEN 'Web 控制台（Android）'
+                       WHEN 'ios' THEN 'Web 控制台（iPhone/iPad）'
+                       ELSE 'Web 控制台'
+                   END AS detail,
                    l.ip, l.created_at
             FROM login_logs l LEFT JOIN users u ON u.id = l.user_id
             WHERE l.client = 'web-console'
