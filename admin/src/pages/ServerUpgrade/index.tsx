@@ -1,11 +1,10 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
   Card, Button, message, Upload, Space, Table, Tag, Typography, Popconfirm,
-  Alert, Tabs, Progress, Modal,
+  Alert, Progress, Modal,
 } from "antd";
 import {
-  UploadOutlined, ReloadOutlined, ThunderboltOutlined, DeleteOutlined,
-  CloudUploadOutlined, CheckCircleOutlined,
+  UploadOutlined, ReloadOutlined, CheckCircleOutlined,
 } from "@ant-design/icons";
 import UpgradeLockScreen from "./UpgradeLockScreen";
 
@@ -72,11 +71,9 @@ function fmtSize(n: number) {
 }
 
 export default function ServerUpgradePage() {
-  const [pkgs, setPkgs] = useState<Pkg[]>([]);
   const [ups, setUp] = useState<Upgrade[]>([]);
   const [deployed, setDeployed] = useState<Deployed[]>([]);
   const [loading, setLoading] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [det, setDet] = useState<any>(null);
   const [apiPkgs, setApiPkgs] = useState<Pkg[]>([]);
@@ -87,12 +84,10 @@ export default function ServerUpgradePage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, u, ab] = await Promise.all([
-        apiCall("/api/admin/source_pkg/list?kind=server"),
+      const [u, ab] = await Promise.all([
         apiCall("/api/admin/server_upgrade/list"),
         apiCall("/api/admin/source_pkg/list?kind=api_bin"),
       ]);
-      if (p.code === 0) setPkgs(p.data.list || []);
       if (ab.code === 0) setApiPkgs(ab.data.list || []);
       if (u.code === 0) {
         setUp(u.data.list || []);
@@ -104,21 +99,6 @@ export default function ServerUpgradePage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const onUpload = async (file: File) => {
-    setUploading(true); setUpPct(0);
-    try {
-      const b64 = await b64FromFile(file);
-      const r = await apiUploadWithProgress(
-        "/api/admin/source_pkg/upload",
-        { kind: "server", version: "1.1.16", filename: file.name, data_base64: b64 },
-        setUpPct,
-      );
-      if (r.code === 0) { message.success("服务端源码包上传成功（校验通过）"); load(); }
-      else message.error(r.message || "上传失败");
-    } catch (e: any) { message.error(e.message); }
-    finally { setUploading(false); setUpPct(0); }
-    return false;
-  };
 
   const onUploadApi = async (file: File) => {
     setUploadingApi(true); setUpPct(0);
@@ -161,15 +141,6 @@ export default function ServerUpgradePage() {
     else message.error(r.message || "删除失败");
   };
 
-  const doUpgrade = async () => {
-    setBusy(true);
-    try {
-      const r = await apiCall("/api/admin/server_upgrade/create", { method: "POST", body: { kind: "hbbs" } });
-      if (r.code === 0) { setLock({ kind: "hbbs", jobId: Number(r.data?.id || 0), startedAt: Date.now() }); load(); }
-      else message.error(r.message || "创建失败");
-    } catch (e: any) { message.error(e.message); }
-    finally { setBusy(false); }
-  };
 
   const delUp = async (id: number) => {
     const r = await apiCall("/api/admin/server_upgrade/delete", { method: "POST", body: { id } });
@@ -272,28 +243,6 @@ export default function ServerUpgradePage() {
         </Space>
       </Card>
 
-      <Card size="small" title="服务端源码包（rustdesk-server）" style={{ marginTop: 16 }}>
-        <Alert type="info" showIcon style={{ marginBottom: 10 }}
-          message="上传 rustdesk-server 官方源码包 → 自动打 MUST_LOGIN 补丁 → 容器内编译 hbbs/hbbr → 构建本地镜像 → 重启本机 hbbs"
-          description={
-            <div style={{ fontSize: 12 }}>
-              <div>· <b>全程在本机 Docker 内执行</b>（升级执行器容器），不依赖外部 Harbor。</div>
-              <div>· <b>支持纯离线升级</b>：cargo 依赖走持久化缓存卷，无外网环境也能编译（已用 --network none 实测通过）。</div>
-              <div>· 首次部署需预热 cargo 依赖缓存；镜像已内置 hbb_common 源码。</div>
-            </div>
-          } />
-        <Space style={{ marginBottom: 10 }} align="center">
-          <Upload beforeUpload={onUpload} showUploadList={false} accept=".zip,.tar.gz,.tgz">
-            <Button icon={<UploadOutlined />} loading={uploading}>上传服务端源码包</Button>
-          </Upload>
-          {uploading && (
-            <Progress percent={upPct} size="small" style={{ width: 200, margin: 0 }}
-              status={upPct >= 100 ? "active" : "normal"} />
-          )}
-        </Space>
-        <Table columns={pkgCols} dataSource={pkgs} rowKey="id" size="small" pagination={false} loading={loading} />
-      </Card>
-
       <Card size="small" title="API 服务端二进制（zephdesk-server-pro）" style={{ marginTop: 16 }}>
         <Alert type="info" showIcon style={{ marginBottom: 10 }}
           message="上传编译好的 api 可执行文件 → 校验（ELF / x86-64 / --version）→ 构建新 api 镜像 → 重启 api"
@@ -317,14 +266,7 @@ export default function ServerUpgradePage() {
       </Card>
 
       <Card size="small" title="升级任务" style={{ marginTop: 16 }}
-        extra={
-          <Space>
-            <Popconfirm title="确认开始升级 hbbs？会短时断开连接" onConfirm={doUpgrade}>
-              <Button type="primary" icon={<CloudUploadOutlined />} loading={busy}>立即升级 hbbs</Button>
-            </Popconfirm>
-            <Button icon={<ReloadOutlined />} onClick={load} loading={loading} />
-          </Space>
-        }>
+        extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
         <Table columns={upCols} dataSource={ups} rowKey="id" size="small" pagination={{ pageSize: 10 }} loading={loading} />
       </Card>
 
