@@ -5,6 +5,45 @@ import { api } from "@/services/api";
 import { useLocation, useNavigate } from "@umijs/max";
 import { useI18n } from "@/i18n";
 
+const ACT_RES: Record<string, string> = {
+  "2fa": "两步验证", user: "用户", role: "角色", company: "公司", department: "部门",
+  device_group: "设备分组", group: "分组", peer: "设备", strategy: "策略", tag: "标签",
+  ab_collection: "地址簿收藏集", ab_peers: "地址簿", address_book: "地址簿",
+  api_token: "API 令牌", user_token: "用户令牌", login_log: "登录日志",
+  audit_conn: "连接审计", audit_file: "文件审计", audit_console: "控制台审计",
+  branding: "品牌设置", smtp: "SMTP 设置", oidc: "OIDC 设置", ldap: "LDAP 设置",
+  github: "GitHub 设置", security: "安全设置", server_upgrade: "服务端升级",
+  source_pkg: "源码包", build_job: "构建任务", custom_client: "自定义客户端",
+  share_record: "分享记录", risk_rule: "风险规则", access_control: "访问控制",
+};
+const ACT_VERB: Record<string, string> = {
+  create: "创建", update: "更新", delete: "删除", save: "保存", test: "测试",
+  enable: "启用", disable: "禁用", setup: "配置", share: "共享", unshare: "取消共享",
+  restore: "恢复", toggle: "启停", close: "断开", remark: "备注", add: "添加",
+  upload: "上传", activate: "设为当前", gen_ssh_key: "生成 SSH 密钥",
+  bind: "绑定", unbind: "解绑", assign: "分配", revoke: "收回",
+  report: "上报", generate: "生成",
+};
+const ACT_FULL: Record<string, string> = {
+  "peer/permission/assign": "分配设备权限",
+  "peer/permission/revoke": "收回设备权限",
+  "server_upgrade/report": "上报升级结果",
+  "2fa/setup": "配置两步验证",
+  "source_pkg/activate": "启用源码包",
+  "github/gen_ssh_key": "生成 SSH 密钥",
+  disconnect: "断开连接",
+};
+function localizeAction(v: string): string {
+  if (!v) return v;
+  if (ACT_FULL[v]) return ACT_FULL[v];
+  if (v === "登录") return v;
+  const i = v.indexOf("/");
+  if (i < 0) return ACT_RES[v] || ACT_VERB[v] || v;
+  const r = ACT_RES[v.slice(0, i)] || v.slice(0, i);
+  const b = ACT_VERB[v.slice(i + 1)] || v.slice(i + 1);
+  return `${b}${r}`;
+}
+
 const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
 const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
 const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
@@ -80,7 +119,7 @@ export default function Logs() {
   const consoleColumns = [
     { title: t("common.id"), dataIndex: "id", width: 70 },
     { title: t("common.user"), dataIndex: "username", width: 100, render: (v: string, r: any) => v || `#${r.user_id}` },
-    { title: t("logs.action"), dataIndex: "action", width: 140 },
+    { title: t("logs.action"), dataIndex: "action", width: 160, render: (v: string) => localizeAction(v) },
     { title: t("logs.detail"), dataIndex: "detail", ellipsis: true },
     { title: t("logs.ip"), dataIndex: "ip", width: 120 },
     { title: t("common.time"), dataIndex: "created_at", width: 150, render: (v: string) => v?.replace("T", " ").slice(0, 19) },
