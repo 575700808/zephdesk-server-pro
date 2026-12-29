@@ -786,10 +786,32 @@ async fn audit_file_delete(State(st): State<AppState>, Json(f): Json<IdForm>) ->
 
 async fn login_log_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
     let (p, s) = pagination(&q);
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM login_logs").fetch_one(&st.pool).await?;
-    let rows = sqlx::query(
-        "SELECT l.*, u.username FROM login_logs l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT $1 OFFSET $2")
-        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    let client_f = q.get("client").cloned().unwrap_or_default();
+    let exclude_f = q.get("exclude_client").cloned().unwrap_or_default();
+    let (filter_sql, filter_val): (&str, String) = if !client_f.is_empty() {
+        ("WHERE client = $1", client_f)
+    } else if !exclude_f.is_empty() {
+        ("WHERE client <> $1", exclude_f)
+    } else {
+        ("", String::new())
+    };
+    let total: i64 = if filter_val.is_empty() {
+        sqlx::query_scalar("SELECT count(*) FROM login_logs").fetch_one(&st.pool).await?
+    } else {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM login_logs {}", filter_sql)))
+            .bind(&filter_val).fetch_one(&st.pool).await?
+    };
+    let rows = if filter_val.is_empty() {
+        sqlx::query(
+            "SELECT l.*, u.username FROM login_logs l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT $1 OFFSET $2")
+            .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?
+    } else {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT l.*, u.username FROM login_logs l LEFT JOIN users u ON u.id = l.user_id {} ORDER BY l.id DESC LIMIT $2 OFFSET $3",
+            filter_sql
+        )))
+        .bind(&filter_val).bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?
+    };
     let list: Vec<Value> = rows.iter().map(|r| json!({
         "id": r.get::<i64, _>("id"),
         "user_id": r.get::<i64, _>("user_id"),

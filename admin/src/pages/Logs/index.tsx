@@ -38,8 +38,8 @@ export default function Logs() {
       if (which === "conn") res = await api.auditConn({ page: 1, page_size: 500, risk_level: riskFilter === "" ? undefined : riskFilter });
       else if (which === "file") res = await api.auditFile({ page: 1, page_size: 500 });
       else if (which === "alarm") res = await api.auditConn({ page: 1, page_size: 500, risk_level: 1 });
-      else if (which === "console") res = await api.auditConsole({ page: 1, page_size: 500 });
-      else res = await api.loginLogs({ page: 1, page_size: 500 });
+      else if (which === "console") res = await api.loginLogs({ page: 1, page_size: 500, client: "web-console" });
+      else res = await api.loginLogs({ page: 1, page_size: 500, exclude_client: "web-console" });
       setList(res.list || []);
       setTotal(res.total || 0);
     } catch (e: any) { message.error(e.message); }
@@ -75,15 +75,6 @@ export default function Logs() {
         </Space>
       ),
     },
-  ];
-
-  const consoleColumns = [
-    { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: t("common.user"), dataIndex: "username", sorter: __S("username"), width: 100, render: (v: string, r: any) => v || `#${r.user_id}` },
-    { title: t("logs.action"), dataIndex: "action", sorter: __S("action"), width: 110 },
-    { title: t("logs.detail"), dataIndex: "detail", sorter: __S("detail"), ellipsis: true },
-    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
-    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
   ];
 
   const onCloseConn = async (id: number) => {
@@ -142,7 +133,7 @@ export default function Logs() {
         {tab === "conn" && <Table columns={connColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
         {tab === "file" && <Table columns={fileColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
         {tab === "alarm" && <Table columns={connColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
-        {tab === "console" && <Table columns={consoleColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
+        {tab === "console" && <Table columns={logColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
         {tab === "login" && <Table columns={logColumns as any} dataSource={list} rowKey="id" size="small" loading={loading} pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />}
       </Card>
 
