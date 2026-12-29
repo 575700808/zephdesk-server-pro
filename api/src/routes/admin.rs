@@ -186,7 +186,7 @@ async fn login(
         .fetch_optional(&st.pool)
         .await?;
     let user = match user {
-        Some(u) if u.password == f.password && !f.password.is_empty() => u,
+        Some(u) if !u.password.is_empty() && { let (ok, up) = crate::pwd::verify(&u.password, &f.password); if ok && up { crate::pwd::upgrade(&st.pool, u.id, &f.password).await; } ok } => u,
         _ => {
             // 本地用户不存在或密码不符 → 尝试 LDAP 兜底
             if let Some(u) = ldap_login_fallback(&st, &f.username, &f.password).await {
@@ -413,7 +413,7 @@ async fn user_create(State(st): State<AppState>, Json(f): Json<UserInput>) -> AR
         "INSERT INTO users (username, password, email, nickname, group_id, is_admin, status, remark, role_id, company_id, department_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
     )
     .bind(&f.username)
-    .bind(&f.password)
+    .bind(crate::pwd::hash(&f.password))
     .bind(&f.email)
     .bind(&f.nickname)
     .bind(f.group_id)
@@ -482,7 +482,7 @@ pub struct IdForm {
 
 async fn user_change_pwd(State(st): State<AppState>, Json(f): Json<ChangePwdForm>) -> AResult {
     sqlx::query("UPDATE users SET password = $1, updated_at = now() WHERE id = $2")
-        .bind(&f.password)
+        .bind(crate::pwd::hash(&f.password))
         .bind(f.id)
         .execute(&st.pool)
         .await?;
@@ -1979,12 +1979,13 @@ async fn smtp_save(State(st): State<AppState>, Json(f): Json<SmtpForm>) -> AResu
         .await?;
     if let Some(eid) = existing {
         // 密码留空表示不修改
-        let pwd = if f.password.is_empty() {
+        let stored = if f.password.is_empty() {
             sqlx::query_scalar::<_, String>("SELECT password FROM smtp_config WHERE id = $1")
                 .bind(eid).fetch_one(&st.pool).await?
         } else {
             f.password.clone()
         };
+        let pwd = crate::crypto::encrypt_password(&crate::crypto::decrypt_password(&stored));
         sqlx::query(
             "UPDATE smtp_config SET host=$1, port=$2, username=$3, password=$4, from_addr=$5, tls=$6, updated_at=now() WHERE id=$7",
         )
@@ -1994,7 +1995,7 @@ async fn smtp_save(State(st): State<AppState>, Json(f): Json<SmtpForm>) -> AResu
         sqlx::query(
             "INSERT INTO smtp_config (host, port, username, password, from_addr, tls) VALUES ($1,$2,$3,$4,$5,$6)",
         )
-        .bind(&f.host).bind(port).bind(&f.username).bind(&f.password).bind(&f.from_addr).bind(f.tls)
+        .bind(&f.host).bind(port).bind(&f.username).bind(crate::crypto::encrypt_password(&f.password)).bind(&f.from_addr).bind(f.tls)
         .execute(&st.pool).await?;
     }
     Ok(ok(json!({"saved": true})))
@@ -2017,7 +2018,7 @@ async fn smtp_test(State(st): State<AppState>, Json(f): Json<SmtpTestForm>) -> A
     .await?;
     let (host, port, username, password, from_addr, tls) =
         row.ok_or_else(|| AppError::bad("SmtpNotConfigured"))?;
-    match crate::smtp::send_mail(&host, port, &username, &password, &from_addr, tls, &f.to, "ZephDesk 测试邮件", "这是一封来自 ZephDesk 控制台的测试邮件。").await {
+    let password = crate::crypto::decrypt_password(&password);    match crate::smtp::send_mail(&host, port, &username, &password, &from_addr, tls, &f.to, "ZephDesk 测试邮件", "这是一封来自 ZephDesk 控制台的测试邮件。").await {
         Ok(_) => Ok(ok(json!({"sent": true}))),
         Err(e) => Err(AppError::bad(format!("SendFailed: {e}"))),
     }

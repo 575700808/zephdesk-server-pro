@@ -111,13 +111,14 @@ pub struct PwdForm {
 
 async fn change_cur_pwd(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<PwdForm>) -> AResult {
     let u = current_user(&st, &headers).await?;
-    if u.password != f.old_password {
+    let (old_ok, _) = crate::pwd::verify(&u.password, &f.old_password);
+    if !old_ok {
         return Err(AppError::bad("OldPasswordError"));
     }
     if f.new_password.is_empty() {
         return Err(AppError::bad("new_password is required"));
     }
     sqlx::query("UPDATE users SET password = $1, must_change_pwd = FALSE, updated_at = now() WHERE id = $2")
-        .bind(&f.new_password).bind(u.id).execute(&st.pool).await?;
+        .bind(crate::pwd::hash(&f.new_password)).bind(u.id).execute(&st.pool).await?;
     Ok(ok("success"))
 }

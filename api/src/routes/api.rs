@@ -183,7 +183,7 @@ async fn login(
     .await?;
 
     let user = match user {
-        Some(u) if !u.password.is_empty() && u.password == f.password => u,
+        Some(u) if !u.password.is_empty() && { let (ok, up) = crate::pwd::verify(&u.password, &f.password); if ok && up { crate::pwd::upgrade(&st.pool, u.id, &f.password).await; } ok } => u,
         _ => {
             record_login_fail(&st.pool, &client, &platform, &ip, &f.username).await;
             return Err(AppError::bad("UsernameOrPasswordError"));

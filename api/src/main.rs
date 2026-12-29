@@ -2,6 +2,7 @@ mod bootstrap;
 mod config;
 mod models;
 mod perm;
+mod pwd;
 mod routes;
 mod crypto;
 mod build_worker;
