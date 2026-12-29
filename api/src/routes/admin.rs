@@ -799,7 +799,8 @@ async fn config_admin() -> Json<Value> {
 }
 
 async fn config_server(State(st): State<AppState>) -> Json<Value> {
-    ok(json!({"id_server": st.cfg.id_server, "relay_server": st.cfg.relay_server, "api_server": st.cfg.api_server, "key": st.cfg.key}))
+    let key = hbbs_public_key().await;
+    ok(json!({"id_server": st.cfg.id_server, "relay_server": st.cfg.relay_server, "api_server": st.cfg.api_server, "key": key}))
 }
 
 async fn config_app(State(st): State<AppState>) -> Json<Value> {
@@ -2673,12 +2674,39 @@ async fn source_pkg_delete(State(st): State<AppState>, Json(f): Json<IdReq>) -> 
     Ok(ok(json!({ "id": f.id })))
 }
 
+
+/// 取 hbbs 公钥：env KEY 优先，否则读挂载的 hbbs 数据卷（/data/id_ed25519.pub 或 KEY_FILE）
+async fn hbbs_public_key() -> String {
+    if let Ok(k) = std::env::var("KEY") {
+        let k = k.trim().to_string();
+        if !k.is_empty() { return k; }
+    }
+    if let Ok(f) = std::env::var("KEY_FILE") {
+        let f = f.trim().to_string();
+        if !f.is_empty() {
+            if let Ok(t) = tokio::fs::read_to_string(&f).await {
+                let t = t.trim().to_string();
+                if !t.is_empty() { return t; }
+            }
+        }
+    }
+    // 挂载的 hbbs 数据卷（compose: rd-hbbs-data:/data:ro）
+    for cand in ["/data/id_ed25519.pub", "/app/data/id_ed25519.pub"] {
+        if let Ok(t) = tokio::fs::read_to_string(cand).await {
+            let t = t.trim().to_string();
+            if !t.is_empty() { return t; }
+        }
+    }
+    String::new()
+}
+
 /// 取当前服务器配置作为模板（host/key/api/relay）
 async fn custom_client_template(State(st): State<AppState>) -> AResult {
     let cfg = &st.cfg;
+    let key = hbbs_public_key().await;
     Ok(ok(json!({
         "host": cfg.id_server,
-        "key": cfg.key,
+        "key": key,
         "api_server": cfg.api_server,
         "relay_server": cfg.relay_server,
     })))
@@ -2696,7 +2724,7 @@ pub struct GenCfg {
 async fn custom_client_generate(State(st): State<AppState>, Json(f): Json<GenCfg>) -> AResult {
     let cfg = &st.cfg;
     let host = if f.host.is_empty() { cfg.id_server.clone() } else { f.host.clone() };
-    let key = if f.key.is_empty() { cfg.key.clone() } else { f.key.clone() };
+    let key = if f.key.is_empty() { hbbs_public_key().await } else { f.key.clone() };
     let api = if f.api_server.is_empty() { cfg.api_server.clone() } else { f.api_server.clone() };
     let relay = if f.relay_server.is_empty() { cfg.relay_server.clone() } else { f.relay_server.clone() };
     let text = format!("host={host}\nkey={key}\napi={api}\nrelay={relay}\n");
@@ -2724,7 +2752,7 @@ async fn build_job_create(State(st): State<AppState>, headers: HeaderMap, Json(f
     let cfg = &st.cfg;
     let platform = if f.platform.is_empty() { "windows".to_string() } else { f.platform.clone() };
     let host = if f.host.is_empty() { cfg.id_server.clone() } else { f.host.clone() };
-    let key = if f.key.is_empty() { cfg.key.clone() } else { f.key.clone() };
+    let key = if f.key.is_empty() { hbbs_public_key().await } else { f.key.clone() };
     let api = if f.api_server.is_empty() { cfg.api_server.clone() } else { f.api_server.clone() };
     let relay = if f.relay_server.is_empty() { cfg.relay_server.clone() } else { f.relay_server.clone() };
     let builder = match f.builder.as_str() {
