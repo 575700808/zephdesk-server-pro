@@ -233,9 +233,9 @@ export default function ServerUpgradePage() {
       <Card size="small" title="当前部署版本" extra={<Button icon={<ReloadOutlined />} onClick={load} loading={loading} />}>
         <Space size={24} wrap>
           {deployed.length === 0 && <Text type="secondary">暂无记录（升级成功后会写入）</Text>}
-          {deployed.map((d) => (
+          {deployed.filter((d) => d.kind !== "hbbs").map((d) => (
             <span key={d.kind}>
-              <Text strong>{d.kind === "hbbs" ? "主程序 hbbs/hbbr" : "API 服务端"}</Text>{" "}
+              <Text strong>API 服务端</Text>{" "}
               <Tag color="blue">{d.version || "-"}</Tag>
               <Text type="secondary" style={{ fontSize: 12 }}>{d.image}</Text>
             </span>

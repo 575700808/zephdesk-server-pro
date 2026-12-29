@@ -85,7 +85,7 @@ export default function UpgradeLockScreen({ kind, jobId, startedAt, onDone }: Up
   const ss = String(remaining % 60).padStart(2, "0");
   const siteName = brand.site_name || "ZephDesk Console";
   const logo = brand.logo_data || "/console/zephdesk_logo_48.png";
-  const title = kind === "api" ? "正在升级 API 服务端" : "正在升级主程序 hbbs";
+  const title = "正在升级 API 服务端";
 
   const R = 88;
   const CIRC = 2 * Math.PI * R;
