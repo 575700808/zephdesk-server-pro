@@ -1,4 +1,7 @@
 import React, { createContext, useContext, useMemo, useState, useCallback } from "react";
+import { ConfigProvider } from "antd";
+import zhCN from "antd/locale/zh_CN";
+import enUS from "antd/locale/en_US";
 
 export type Locale = "zh-CN" | "en-US";
 
@@ -99,6 +102,11 @@ const dict: Record<Locale, Record<string, string>> = {
     "devices.alias": "别名",
     "devices.os": "系统",
     "devices.version": "版本",
+    "devices.status": "状态",
+    "table.compact": "紧凑",
+    "table.middle": "中等",
+    "table.relaxed": "宽松",
+    "common.pagerTotal": "共 {n} 条",
     "devices.note": "备注",
     "devices.add": "添加设备",
     "devices.edit": "编辑设备",
@@ -351,6 +359,11 @@ const dict: Record<Locale, Record<string, string>> = {
     "devices.alias": "Alias",
     "devices.os": "OS",
     "devices.version": "Version",
+    "devices.status": "Status",
+    "table.compact": "Compact",
+    "table.middle": "Middle",
+    "table.relaxed": "Relaxed",
+    "common.pagerTotal": "Total {n}",
     "devices.note": "Note",
     "devices.add": "Add",
     "devices.edit": "Edit Device",
@@ -558,5 +571,5 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   const ctx = useMemo<I18nCtx>(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 
-  return <I18nContext.Provider value={ctx}>{children}</I18nContext.Provider>;
+  return <ConfigProvider locale={locale === "zh-CN" ? zhCN : enUS}><I18nContext.Provider value={ctx}>{children}</I18nContext.Provider></ConfigProvider>;
 }

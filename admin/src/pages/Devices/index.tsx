@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
-  Card, Table, Tag, Button, Space, Input, Breadcrumb, Typography, message, Popconfirm, Modal, Form, Select,
+  Card, Table, Tag, Button, Space, Input, Breadcrumb, Typography, message, Popconfirm, Modal, Form, Select, Dropdown,
 } from "antd";
 import {
   PlusOutlined, ImportOutlined, DeleteOutlined, ReloadOutlined,
@@ -29,6 +29,8 @@ export default function Devices() {
   const [groups, setGroups] = useState<any[]>([]);
   const [permTarget, setPermTarget] = useState<string>("");
   const [permLevel, setPermLevel] = useState<number>(1);
+  const [tblSize, setTblSize] = useState<"small" | "middle" | "large">("small");
+  const [hiddenCols, setHiddenCols] = useState<string[]>([]);
   const [form] = Form.useForm();
   const navigate = useNavigate();
 
@@ -102,18 +104,21 @@ export default function Devices() {
     { title: t("devices.alias"), dataIndex: "alias", width: 130 },
     {
       title: "OS",
+      key: "os",
       dataIndex: "os",
       width: 110,
       render: (v: string) => v || "-",
     },
     {
-      title: "Version",
+      title: t("devices.version"),
+      key: "version",
       dataIndex: "version",
       width: 90,
       render: (v: string) => v || "-",
     },
     {
-      title: "Status",
+      title: t("devices.status"),
+      key: "online",
       dataIndex: "online",
       width: 90,
       render: (_: any, r: any) => {
@@ -121,9 +126,9 @@ export default function Devices() {
         return <Tag color={online ? "success" : "default"}>{online ? t("common.online") : t("common.offline")}</Tag>;
       },
     },
-    { title: t("devices.note"), width: 100, dataIndex: "note", render: (v: string) => v || "-" },
+    { title: t("devices.note"), key: "note", width: 100, dataIndex: "note", render: (v: string) => v || "-" },
     {
-      title: "Action",
+      title: t("common.actions"),
       key: "action",
       width: 130,
       render: (_: any, r: any) => (
@@ -142,9 +147,16 @@ export default function Devices() {
     },
   ];
 
+  const colOpts = [
+    { key: "os", label: "OS" },
+    { key: "version", label: t("devices.version") },
+    { key: "online", label: t("devices.status") },
+    { key: "note", label: t("devices.note") },
+  ];
+  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.includes(String(c.key)));
   return (
     <div>
-      <Breadcrumb items={[{ title: "Shared" }, { title: "Devices" }]} />
+      <Breadcrumb items={[{ title: t("menu.devices") }]} />
       <Title level={4} style={{ margin: "8px 0 16px" }}>{t("devices.title")}</Title>
 
       <Card size="small" style={{ marginBottom: 16 }}>
@@ -170,22 +182,37 @@ export default function Devices() {
             <Button icon={<ImportOutlined />}>{t("devices.import")}</Button>
             <Button icon={<DeleteOutlined />}>{t("devices.recycleBin")}</Button>
             <Button type="text" icon={<ReloadOutlined />} onClick={() => load()} />
-            <Button type="text" icon={<ColumnHeightOutlined />} />
-            <Button type="text" icon={<SettingOutlined />} />
+            <Dropdown trigger={["click"]} menu={{
+              selectable: true,
+              selectedKeys: [tblSize],
+              items: [
+                { key: "large", label: t("table.relaxed") },
+                { key: "middle", label: t("table.middle") },
+                { key: "small", label: t("table.compact") },
+              ],
+              onClick: ({ key }) => setTblSize(key as any),
+            }}><Button type="text" icon={<ColumnHeightOutlined />} /></Dropdown>
+            <Dropdown trigger={["click"]} menu={{
+              selectable: true,
+              multiple: true,
+              selectedKeys: colOpts.map((c) => c.key).filter((k) => !hiddenCols.includes(k)),
+              items: colOpts.map((c) => ({ key: c.key, label: c.label })),
+              onClick: ({ key }) => setHiddenCols((h) => h.includes(key) ? h.filter((x) => x !== key) : [...h, key]),
+            }}><Button type="text" icon={<SettingOutlined />} /></Dropdown>
           </Space>
         }
       >
         <Table
-          columns={columns}
+          columns={visibleColumns}
           dataSource={filtered}
           rowKey="row_id"
-          size="small"
+          size={tblSize}
           loading={loading}
           pagination={{
             current: page,
             pageSize,
             total,
-            showTotal: (t, range) => `${range[0]}-${range[1]} of ${t} items`,
+            showTotal: (_t, range) => `${range[0]}-${range[1]} ${t("common.pagerTotal", { n: total })}`,
             showSizeChanger: true,
             pageSizeOptions: ["10", "20", "50"],
             onChange: (p, ps) => { setPage(p); setPageSize(ps); },
