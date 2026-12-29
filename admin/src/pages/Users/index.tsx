@@ -55,19 +55,19 @@ export default function Users() {
   };
 
   const columns = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
-    { title: t("users.username"), dataIndex: "username" },
-    { title: t("users.email"), dataIndex: "email" },
-    { title: t("users.nickname"), dataIndex: "nickname" },
+    { title: t("common.id"), dataIndex: "id", width: 70, sorter: (a: any, b: any) => a.id - b.id },
+    { title: t("users.username"), dataIndex: "username", sorter: (a: any, b: any) => String(a.username || "").localeCompare(String(b.username || "")) },
+    { title: t("users.email"), dataIndex: "email", sorter: (a: any, b: any) => String(a.email || "").localeCompare(String(b.email || "")) },
+    { title: t("users.nickname"), dataIndex: "nickname", sorter: (a: any, b: any) => String(a.nickname || "").localeCompare(String(b.nickname || "")) },
     {
       title: t("users.isAdmin"), dataIndex: "is_admin", width: 90,
       render: (v: boolean) => <Tag color={v ? "blue" : "default"}>{v ? t("common.yes") : t("common.no")}</Tag>,
     },
     {
-      title: t("common.status"), dataIndex: "status", width: 90,
+      title: t("common.status"), dataIndex: "status", width: 90, sorter: (a: any, b: any) => String(a.status || "").localeCompare(String(b.status || "")),
       render: (v: number) => <Tag color={v === 1 ? "success" : "red"}>{v === 1 ? t("common.enabled") : t("common.disabled")}</Tag>,
     },
-    { title: t("common.remark"), dataIndex: "remark" },
+    { title: t("common.remark"), dataIndex: "remark", sorter: (a: any, b: any) => String(a.remark || "").localeCompare(String(b.remark || "")) },
     {
       title: t("common.actions"), key: "action", width: 150,
       render: (_: any, r: any) => (

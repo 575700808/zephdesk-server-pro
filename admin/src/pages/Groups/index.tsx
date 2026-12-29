@@ -40,8 +40,8 @@ export default function Groups() {
   };
 
   const columns = [
-    { title: t("common.id"), dataIndex: "id", width: 70 },
-    { title: t("common.name"), dataIndex: "name" },
+    { title: t("common.id"), dataIndex: "id", width: 70, sorter: (a: any, b: any) => a.id - b.id },
+    { title: t("common.name"), dataIndex: "name", sorter: (a: any, b: any) => String(a.name || "").localeCompare(String(b.name || "")) },
     ...(mode === "user" ? [{ title: t("common.type"), dataIndex: "type", width: 100, render: (v: number) => <Tag>{v === 2 ? t("groups.shared") : t("groups.default")}</Tag> }] : []),
     {
       title: t("common.actions"), key: "action", width: 150,

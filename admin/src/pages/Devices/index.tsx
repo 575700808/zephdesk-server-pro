@@ -34,20 +34,20 @@ export default function Devices() {
   const [form] = Form.useForm();
   const navigate = useNavigate();
 
-  const load = useCallback(async (p = page, ps = pageSize) => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.peers({ page: p, page_size: ps });
+      const res = await api.peers({ page: 1, page_size: 5000 });
       setData(res.list || []);
-      setTotal(res.total || 0);
+      setTotal((res.list || []).length);
     } catch (e: any) {
       message.error(e.message || t("devices.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize]);
+  }, []);
 
-  useEffect(() => { load(); }, [page, pageSize]);
+  useEffect(() => { load(); }, []);
 
   const openPerm = async (peer: any) => {
     setPermPeer(peer);
@@ -94,18 +94,22 @@ export default function Devices() {
     return true;
   });
 
+  const isOnline = (r: any) => !!(r.last_online_time && (Date.now() / 1000 - Number(r.last_online_time)) < 120);
+
   const columns = [
     {
       title: "ID",
       dataIndex: "id",
+      sorter: (a: any, b: any) => String(a.id).localeCompare(String(b.id)),
       render: (v: string) => <Space size={6}><span style={{ opacity: .5 }}>◉</span>{v}</Space>,
     },
-    { title: t("devices.device"), dataIndex: "hostname", width: 150 },
-    { title: t("devices.alias"), dataIndex: "alias", width: 130 },
+    { title: t("devices.device"), dataIndex: "hostname", width: 150, sorter: (a: any, b: any) => String(a.hostname || "").localeCompare(String(b.hostname || "")) },
+    { title: t("devices.alias"), dataIndex: "alias", width: 130, sorter: (a: any, b: any) => String(a.alias || "").localeCompare(String(b.alias || "")) },
     {
       title: "OS",
       key: "os",
       dataIndex: "os",
+      sorter: (a: any, b: any) => String(a.os || "").localeCompare(String(b.os || "")),
       width: 110,
       render: (v: string) => v || "-",
     },
@@ -113,20 +117,22 @@ export default function Devices() {
       title: t("devices.version"),
       key: "version",
       dataIndex: "version",
+      sorter: (a: any, b: any) => String(a.version || "").localeCompare(String(b.version || "")),
       width: 90,
       render: (v: string) => v || "-",
     },
     {
       title: t("devices.status"),
       key: "online",
+      sorter: (a: any, b: any) => (isOnline(a) ? 1 : 0) - (isOnline(b) ? 1 : 0),
       dataIndex: "online",
       width: 90,
       render: (_: any, r: any) => {
-        const online = r.last_online_time && (Date.now() / 1000 - Number(r.last_online_time)) < 120;
+        const online = isOnline(r);
         return <Tag color={online ? "success" : "default"}>{online ? t("common.online") : t("common.offline")}</Tag>;
       },
     },
-    { title: t("devices.note"), key: "note", width: 100, dataIndex: "note", render: (v: string) => v || "-" },
+    { title: t("devices.note"), key: "note", width: 100, dataIndex: "note", sorter: (a: any, b: any) => String(a.note || "").localeCompare(String(b.note || "")), render: (v: string) => v || "-" },
     {
       title: t("common.actions"),
       key: "action",
