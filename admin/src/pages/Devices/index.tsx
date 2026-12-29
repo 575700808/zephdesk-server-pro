@@ -34,6 +34,10 @@ export default function Devices() {
   const [permLevel, setPermLevel] = useState<number>(1);
   const [tblSize, setTblSize] = useState<"small" | "middle" | "large">("small");
   const [hiddenCols, setHiddenCols] = useState<string[]>([]);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editPeer, setEditPeer] = useState<any>(null);
+  const [editGroups, setEditGroups] = useState<any[]>([]);
+  const [eform] = Form.useForm();
   const [form] = Form.useForm();
   const navigate = useNavigate();
 
@@ -51,6 +55,32 @@ export default function Devices() {
   }, []);
 
   useEffect(() => { load(); }, []);
+
+  const openEdit = async (peer: any) => {
+    setEditPeer(peer);
+    setEditOpen(true);
+    eform.setFieldsValue({ alias: peer.alias || "", user_id: peer.user_id || 0, group_id: peer.group_id || 0 });
+    try {
+      const dg = await api.deviceGroups({ page: 1, page_size: 100 });
+      setEditGroups(dg.list || []);
+    } catch (e: any) { setEditGroups([]); }
+  };
+
+  const onEditSubmit = async () => {
+    try {
+      const v = await eform.validateFields();
+      await api.peerUpdate({
+        row_id: editPeer.row_id,
+        id: editPeer.id,
+        alias: v.alias || "",
+        user_id: v.user_id ?? 0,
+        group_id: v.group_id ?? 0,
+      });
+      message.success(t("common.success"));
+      setEditOpen(false);
+      load();
+    } catch (e: any) { if (e?.message) message.error(e.message); }
+  };
 
   const openPerm = async (peer: any) => {
     setPermPeer(peer);
@@ -143,7 +173,7 @@ export default function Devices() {
       render: (_: any, r: any) => (
         <Space size={8}>
           <Link to="#" onClick={(e) => { e.preventDefault(); openPerm(r); }}>{t("access.perm")}</Link>
-          <Link to={`/devices/edit/${r.row_id}`}>{t("common.edit")}</Link>
+          <a onClick={() => openEdit(r)}>{t("common.edit")}</a>
           <Popconfirm title={t("common.deleteConfirm")} onConfirm={async () => {
             await api.peerDelete(r.row_id);
             message.success(t("common.deleted"));
@@ -298,6 +328,25 @@ export default function Devices() {
             },
           ]}
         />
+      </Modal>
+
+      <Modal
+        title={`${t("common.edit")} - ${editPeer?.id || ""}`}
+        open={editOpen}
+        onCancel={() => setEditOpen(false)}
+        onOk={onEditSubmit}
+      >
+        <Form form={eform} layout="vertical">
+          <Form.Item name="alias" label={t("devices.alias")}>
+            <Input placeholder={t("devices.alias")} />
+          </Form.Item>
+          <Form.Item name="user_id" label={t("access.user")}>
+            <Select allowClear placeholder={t("access.user")} options={[{ value: 0, label: "未分配" }, ...users.map((u: any) => ({ value: u.id, label: u.username }))]} />
+          </Form.Item>
+          <Form.Item name="group_id" label={t("access.deviceGroupId")}>
+            <Select allowClear placeholder={t("access.deviceGroupId")} options={editGroups.map((g: any) => ({ value: g.id, label: g.name }))} />
+          </Form.Item>
+        </Form>
       </Modal>
     </div>
   );
