@@ -91,6 +91,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api_token/toggle", post(api_token_toggle))
         .route("/audit_conn/remark", post(audit_conn_remark))
         .route("/audit_conn/close", post(audit_conn_close))
+        .route("/welcome/stats", get(welcome_stats))
         .route("/audit_console/list", get(audit_console_list))
         .route("/audit_console/activity", get(console_activity_list))
         .route("/audit_console/delete", post(audit_console_delete))
@@ -2336,6 +2337,47 @@ async fn console_activity_list(State(st): State<AppState>, Query(q): Query<HashM
         })
         .collect();
     Ok(ok(page(list, total, p, s)))
+}
+
+async fn welcome_stats(State(st): State<AppState>) -> AResult {
+    let devices_total: i64 = sqlx::query_scalar("SELECT count(*) FROM peers")
+        .fetch_one(&st.pool).await?;
+    let devices_online: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM peers WHERE last_online_time > EXTRACT(epoch FROM now()) - 120",
+    )
+    .fetch_one(&st.pool).await?;
+    let users_total: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE status = 1")
+        .fetch_one(&st.pool).await?;
+    let week_conns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_conns WHERE created_at > now() - interval '7 days'",
+    )
+    .fetch_one(&st.pool).await?;
+    let rows = sqlx::query(
+        "SELECT id, hostname, alias, os, last_online_time FROM peers ORDER BY row_id DESC LIMIT 8",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    let now = chrono::Utc::now().timestamp();
+    let recent: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let online = r.get::<i64, _>("last_online_time") > now - 120;
+            json!({
+                "id": r.get::<String, _>("id"),
+                "hostname": r.get::<String, _>("hostname"),
+                "alias": r.get::<String, _>("alias"),
+                "os": r.get::<String, _>("os"),
+                "online": online,
+            })
+        })
+        .collect();
+    Ok(ok(json!({
+        "devices_total": devices_total,
+        "devices_online": devices_online,
+        "users_total": users_total,
+        "week_conns": week_conns,
+        "recent": recent,
+    })))
 }
 
 async fn auth_middleware(
