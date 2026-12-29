@@ -156,6 +156,24 @@ async fn login(
     } else {
         f.device_info.client_type.clone()
     };
+    let ua_lower = ua.to_lowercase();
+    let platform = if !f.device_info.os.is_empty() {
+        f.device_info.os.clone()
+    } else if ua_lower.contains("windows") {
+        "windows".to_string()
+    } else if ua_lower.contains("mac os") || ua_lower.contains("macintosh") {
+        "macos".to_string()
+    } else if ua_lower.contains("android") {
+        "android".to_string()
+    } else if ua_lower.contains("iphone") || ua_lower.contains("ipad") {
+        "ios".to_string()
+    } else if ua_lower.contains("linux") {
+        "linux".to_string()
+    } else if ua.contains("Mozilla") {
+        "web".to_string()
+    } else {
+        f.device_info.os.clone()
+    };
     let ip = headers.get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
@@ -188,7 +206,7 @@ async fn login(
     .bind(&f.uuid)
     .bind(&ip)
     .bind("account")
-    .bind(&f.device_info.os)
+    .bind(&platform)
     .execute(&st.pool)
     .await;
 
