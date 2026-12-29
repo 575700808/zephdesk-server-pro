@@ -172,6 +172,10 @@ export const api = {
   // ---- 配置 ----
   configServer: () => request("/api/admin/config/server"),
   configApp: () => request("/api/admin/config/app"),
+  // ---- P5-1 GitHub 设置 ----
+  githubCurrent: () => request("/api/admin/github/current"),
+  githubSave: (b: any) => request("/api/admin/github/save", { method: "POST", body: b }),
+  githubGenSshKey: () => request("/api/admin/github/gen_ssh_key", { method: "POST", body: {} }),
 
 
   // ---- API Token (P2) ----

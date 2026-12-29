@@ -146,6 +146,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/oidc/save", post(oidc_save))
         .route("/ldap/current", get(ldap_current))
         .route("/ldap/save", post(ldap_save))
+        .route("/github/current", get(github_current))
+        .route("/github/save", post(github_save))
+        .route("/github/gen_ssh_key", post(github_gen_ssh_key))
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth_middleware));
 
     let roles = crate::routes::roles::router()
@@ -2430,6 +2433,7 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
     if p.starts_with("branding/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-1：源码包 / 构建任务 → settings.manage
     if p.starts_with("source_pkg/") || p.starts_with("build_job/") || p.starts_with("build_machine/") || p.starts_with("server_upgrade/") { return Some(crate::perm::SETTINGS_MANAGE); }
+    if p.starts_with("github/") { return Some(crate::perm::SETTINGS_MANAGE); }
     // P5-2：中继管理 → settings.manage
     // 地址簿/标签：归到 devices.edit
     if p.starts_with("address_book/") || p.starts_with("ab_collection/") || p.starts_with("ab_peers/")
@@ -3152,4 +3156,128 @@ async fn source_pkg_download(
         }
         Err(_) => (StatusCode::NOT_FOUND, "pkg file missing").into_response(),
     }
+}
+
+// ---------- P5-1 GitHub 设置（P5-1-github） ----------
+
+#[derive(serde::Deserialize)]
+pub struct GithubConfigReq {
+    #[serde(default)] pub repo: String,
+    #[serde(default)] pub token: String,
+    #[serde(default)] pub workflow: String,
+    #[serde(default)] pub proxy_enabled: Option<bool>,
+    #[serde(default)] pub proxy_scheme: String,
+    #[serde(default)] pub proxy_host: String,
+    #[serde(default)] pub proxy_port: i32,
+    #[serde(default)] pub proxy_user: String,
+    #[serde(default)] pub proxy_pass: String,
+}
+
+/// 取 GitHub 配置（token/pass 掩码返回）
+async fn github_current(State(st): State<AppState>) -> AResult {
+    use sqlx::Row;
+    let row = sqlx::query(
+        "SELECT repo, token, workflow, proxy_enabled, proxy_scheme, proxy_host, proxy_port, proxy_user, proxy_pass, ssh_public_key FROM github_config ORDER BY id LIMIT 1",
+    ).fetch_optional(&st.pool).await?;
+    match row {
+        Some(r) => {
+            let token: String = r.get("token");
+            let pass: String = r.get("proxy_pass");
+            Ok(ok(json!({
+                "configured": true,
+                "repo": r.get::<String, _>("repo"),
+                "token_set": !token.is_empty(),
+                "token_mask": mask_secret(&token),
+                "workflow": r.get::<String, _>("workflow"),
+                "proxy_enabled": r.get::<bool, _>("proxy_enabled"),
+                "proxy_scheme": r.get::<String, _>("proxy_scheme"),
+                "proxy_host": r.get::<String, _>("proxy_host"),
+                "proxy_port": r.get::<i32, _>("proxy_port"),
+                "proxy_user": r.get::<String, _>("proxy_user"),
+                "proxy_pass_set": !pass.is_empty(),
+                "proxy_pass_mask": mask_secret(&pass),
+                "ssh_public_key": r.get::<String, _>("ssh_public_key"),
+            })))
+        }
+        None => Ok(ok(json!({ "configured": false, "repo": "", "token_set": false, "workflow": "", "proxy_enabled": false, "proxy_scheme": "http", "proxy_host": "", "proxy_port": 0, "proxy_user": "", "proxy_pass_set": false, "ssh_public_key": "" }))),
+    }
+}
+
+fn mask_secret(s: &str) -> String {
+    if s.is_empty() { return String::new(); }
+    let dec = crate::crypto::decrypt_password(s);   // 解出真实值再掩码
+    let raw = if dec.is_empty() { s.to_string() } else { dec };
+    let n = raw.chars().count();
+    if n <= 8 { return "*".repeat(n); }
+    let head: String = raw.chars().take(4).collect();
+    let tail: String = raw.chars().skip(n - 4).collect();
+    format!("{head}…{tail}")
+}
+
+/// 保存 GitHub 配置
+async fn github_save(State(st): State<AppState>, Json(f): Json<GithubConfigReq>) -> AResult {
+    let repo = if f.repo.trim().is_empty() { "575700808/zephdesk".to_string() } else { f.repo.trim().to_string() };
+    let scheme = if f.proxy_scheme.is_empty() { "http".to_string() } else { f.proxy_scheme.trim().to_lowercase() };
+    if !["http", "https", "socks5", "socks5h"].contains(&scheme.as_str()) {
+        return Err(AppError::bad("proxy_scheme 仅支持 http / https / socks5"));
+    }
+    let enabled = f.proxy_enabled.unwrap_or(false);
+    if enabled && f.proxy_host.trim().is_empty() {
+        return Err(AppError::bad("启用代理时 proxy_host 不能为空"));
+    }
+    let token = crate::crypto::encrypt_password(&f.token);
+    let pass = crate::crypto::encrypt_password(&f.proxy_pass);
+    let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM github_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool).await?;
+    match existing {
+        Some(id) => {
+            sqlx::query(
+                "UPDATE github_config SET repo=$1, token=CASE WHEN $2='' THEN token ELSE $2 END, workflow=$3, proxy_enabled=$4, proxy_scheme=$5, proxy_host=$6, proxy_port=$7, proxy_user=$8, proxy_pass=CASE WHEN $9='' THEN proxy_pass ELSE $9 END, updated_at=now() WHERE id=$10",
+            ).bind(&repo).bind(&token).bind(&f.workflow).bind(enabled).bind(&scheme)
+              .bind(&f.proxy_host).bind(f.proxy_port).bind(&f.proxy_user).bind(&pass).bind(id)
+              .execute(&st.pool).await?;
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO github_config (repo, token, workflow, proxy_enabled, proxy_scheme, proxy_host, proxy_port, proxy_user, proxy_pass) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            ).bind(&repo).bind(&token).bind(&f.workflow).bind(enabled).bind(&scheme)
+              .bind(&f.proxy_host).bind(f.proxy_port).bind(&f.proxy_user).bind(&pass)
+              .execute(&st.pool).await?;
+        }
+    }
+    Ok(ok(json!({ "saved": true })))
+}
+
+/// 生成 SSH 密钥对（ed25519），公钥返回 + 私钥加密存库
+async fn github_gen_ssh_key(State(st): State<AppState>) -> AResult {
+    let tmpdir = std::env::temp_dir().join(format!("ghkey-{}", uuid::Uuid::new_v4()));
+    let keypath = tmpdir.join("id_ed25519");
+    let _ = std::fs::create_dir_all(&tmpdir);
+    let out = std::process::Command::new("ssh-keygen")
+        .args(["-t", "ed25519", "-N", "", "-C", "zephdesk-github", "-f"])
+        .arg(&keypath)
+        .output()
+        .map_err(|e| AppError::internal(format!("ssh-keygen 执行失败: {e}")))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_dir_all(&tmpdir);
+        return Err(AppError::internal(format!("ssh-keygen 失败: {}", String::from_utf8_lossy(&out.stderr))));
+    }
+    let priv_key = std::fs::read_to_string(&keypath).unwrap_or_default();
+    let pub_key = std::fs::read_to_string(keypath.with_extension("pub")).unwrap_or_default().trim().to_string();
+    let _ = std::fs::remove_dir_all(&tmpdir);
+    let priv_enc = crate::crypto::encrypt_password(&priv_key);
+    // 更新/插入到配置行
+    let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM github_config ORDER BY id LIMIT 1")
+        .fetch_optional(&st.pool).await?;
+    match existing {
+        Some(id) => {
+            sqlx::query("UPDATE github_config SET ssh_private_key=$1, ssh_public_key=$2, updated_at=now() WHERE id=$3")
+                .bind(&priv_enc).bind(&pub_key).bind(id).execute(&st.pool).await?;
+        }
+        None => {
+            sqlx::query("INSERT INTO github_config (repo, ssh_private_key, ssh_public_key) VALUES ($1,$2,$3)")
+                .bind("575700808/zephdesk").bind(&priv_enc).bind(&pub_key).execute(&st.pool).await?;
+        }
+    }
+    Ok(ok(json!({ "public_key": pub_key, "hint": "复制公钥 → GitHub Settings → SSH keys → New SSH key" })))
 }
