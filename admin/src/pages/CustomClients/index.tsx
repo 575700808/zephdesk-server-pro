@@ -32,6 +32,33 @@ function b64FromFile(file: File): Promise<string> {
   });
 }
 
+/** 复制到剪贴板：优先 navigator.clipboard，非 https 环境回退 execCommand */
+function copyText(text: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => resolve(true)).catch(() => {
+        resolve(legacyCopy(text));
+      });
+    } else {
+      resolve(legacyCopy(text));
+    }
+  });
+}
+function legacyCopy(text: string): boolean {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch { return false; }
+}
+
 interface Pkg {
   id: number; kind: string; version: string; filename: string;
   sha256: string; size_bytes: number; is_active: boolean; created_at: string;
@@ -337,7 +364,7 @@ export default function CustomClientsPage() {
           </Typography.Text>
           <Space wrap>
             <span>仓库</span>
-            <Input style={{ width: 280 }} placeholder="owner/repo"
+            <Input style={{ width: 280 }} placeholder="575700808/zephdesk"
               value={gh.repo || ""} onChange={(e) => setGh({ ...gh, repo: e.target.value })} />
           </Space>
           <Space wrap>
@@ -349,6 +376,9 @@ export default function CustomClientsPage() {
           <Typography.Text type="secondary">
             ⓘ GitHub → Settings → Developer settings → Personal access tokens → Fine-grained：
             勾选 Actions（读+写）；仓库授权到上面的仓库。粘贴到这里，仅存你服务器。
+          </Typography.Text>
+          <Typography.Text type="secondary">
+            ⓘ 源码默认取 releases/latest 页的 Source code (tar.gz)，无需手动上传源码包。
           </Typography.Text>
           <Space wrap>
             <span>默认工作流</span>
@@ -402,8 +432,10 @@ export default function CustomClientsPage() {
               <Space>
                 <Button size="small" onClick={() => {
                   const pk = gh.ssh_public_key || "";
-                  if (navigator.clipboard) navigator.clipboard.writeText(pk).then(() => message.success("已复制公钥"));
-                  else message.info("请手动复制");
+                  copyText(pk).then((ok) => {
+                    if (ok) message.success("已复制公钥");
+                    else message.warning("浏览器拦截了自动复制，请手动选中公钥复制");
+                  });
                 }}>复制公钥</Button>
                 <Button size="small" onClick={() => window.open("https://github.com/settings/keys", "_blank")}>打开 GitHub SSH keys</Button>
               </Space>

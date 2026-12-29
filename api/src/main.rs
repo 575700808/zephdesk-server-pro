@@ -5,6 +5,7 @@ mod perm;
 mod routes;
 mod crypto;
 mod build_worker;
+mod gh_exec;
 mod state;
 mod token;
 mod totp;
