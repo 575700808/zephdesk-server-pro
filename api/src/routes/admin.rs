@@ -5,6 +5,7 @@ use sha2::{Digest as _, Sha256};
 
 use axum::http::StatusCode;
 use axum::{
+    extract::ConnectInfo,
     extract::{Path, Query, State},
     http::HeaderMap,
     routing::{delete, get, post, put},
@@ -155,6 +156,8 @@ pub fn router(state: AppState) -> Router<AppState> {
 
 async fn login(
     State(st): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(f): Json<LoginForm>,
 ) -> Result<Json<Value>, AppError> {
     // 登录失败限速：5 分钟内失败 >= 10 次 → 暂时拒绝（429 Too Many Requests）
@@ -232,6 +235,35 @@ async fn login(
     .bind(exp)
     .execute(&st.pool)
     .await;
+    // 管理后台登录也记入登录日志
+    {
+        let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+        let platform = if ua.contains("windows") { "windows".to_string() }
+            else if ua.contains("mac os") || ua.contains("macintosh") { "macos".to_string() }
+            else if ua.contains("android") { "android".to_string() }
+            else if ua.contains("iphone") || ua.contains("ipad") { "ios".to_string() }
+            else if ua.contains("linux") { "linux".to_string() }
+            else { "unknown".to_string() };
+        let ip = headers.get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
+            .unwrap_or_else(|| peer.ip().to_string());
+        let _ = sqlx::query(
+            "INSERT INTO login_logs (user_id, client, device_id, uuid, ip, type, platform) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(user.id)
+        .bind("web-console")
+        .bind("")
+        .bind("")
+        .bind(&ip)
+        .bind("account")
+        .bind(&platform)
+        .execute(&st.pool)
+        .await;
+    }
     Ok(ok(json!({
         "access_token": token,
         "type": "access_token",
