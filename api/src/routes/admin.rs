@@ -2931,7 +2931,7 @@ async fn server_upgrade_list(
         "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
     })).collect();
 
-    let dep: Vec<Value> = sqlx::query("SELECT kind, version, image, updated_at FROM deployed_versions")
+    let mut dep: Vec<Value> = sqlx::query("SELECT kind, version, image, updated_at FROM deployed_versions")
         .fetch_all(&st.pool).await.unwrap_or_default()
         .iter().map(|r| json!({
             "kind": r.get::<String, _>("kind"),
@@ -2939,6 +2939,26 @@ async fn server_upgrade_list(
             "image": r.get::<String, _>("image"),
             "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
         })).collect();
+
+    // P5-1: api 的「当前部署版本」以容器实际运行的镜像为准（deployed_versions 只在升级任务上报成功时写入，
+    // 直接 docker compose 换 tag 时不会更新）。compose 把 API_IMAGE 注入 env。
+    if let Ok(img) = std::env::var("API_IMAGE") {
+        let img = img.trim().to_string();
+        if !img.is_empty() {
+            let ver = img.rsplit(':').next().filter(|_| img.contains(':')).unwrap_or("").to_string();
+            let mut found = false;
+            for d in dep.iter_mut() {
+                if d.get("kind").and_then(|k| k.as_str()) == Some("api") {
+                    d["image"] = json!(img);
+                    if !ver.is_empty() { d["version"] = json!(ver); }
+                    found = true;
+                }
+            }
+            if !found {
+                dep.push(json!({ "kind": "api", "version": ver, "image": img, "updated_at": chrono::Utc::now() }));
+            }
+        }
+    }
 
     Ok(ok(json!({ "list": list, "deployed": dep })))
 }
