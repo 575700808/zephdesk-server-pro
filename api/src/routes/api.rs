@@ -126,28 +126,24 @@ pub struct DeviceInfo {
     pub name: String,
 }
 
+pub async fn record_login_fail(pool: &sqlx::PgPool, client: &str, platform: &str, ip: &str, username: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO login_logs (user_id, client, device_id, uuid, ip, type, platform) VALUES (0,$1,'',$2,$3,'fail',$4)",
+    )
+    .bind(client)
+    .bind(username)
+    .bind(ip)
+    .bind(platform)
+    .execute(pool)
+    .await;
+}
+
 async fn login(
     State(st): State<AppState>,
     headers: HeaderMap,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(f): Json<LoginForm>,
 ) -> Result<Json<Value>, AppError> {
-    let user = sqlx::query_as::<_, User>(
-        "SELECT * FROM users WHERE username = $1 LIMIT 1",
-    )
-    .bind(&f.username)
-    .fetch_optional(&st.pool)
-    .await?;
-
-    let user = match user {
-        Some(u) if !u.password.is_empty() && u.password == f.password => u,
-        _ => return Err(AppError::bad("UsernameOrPasswordError")),
-    };
-
-    if user.status != 1 {
-        return Err(AppError::bad("UserDisabled"));
-    }
-
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("");
     let client = if headers.get("referer").is_some() || ua.contains("Mozilla") {
         "webclient".to_string()
@@ -179,6 +175,26 @@ async fn login(
         .filter(|v| !v.is_empty())
         .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
         .unwrap_or_else(|| peer.ip().to_string());
+    let user = sqlx::query_as::<_, User>(
+        "SELECT * FROM users WHERE username = $1 LIMIT 1",
+    )
+    .bind(&f.username)
+    .fetch_optional(&st.pool)
+    .await?;
+
+    let user = match user {
+        Some(u) if !u.password.is_empty() && u.password == f.password => u,
+        _ => {
+            record_login_fail(&st.pool, &client, &platform, &ip, &f.username).await;
+            return Err(AppError::bad("UsernameOrPasswordError"));
+        }
+    };
+
+    if user.status != 1 {
+        record_login_fail(&st.pool, &client, &platform, &ip, &f.username).await;
+        return Err(AppError::bad("UserDisabled"));
+    }
+
 
     let now = chrono::Utc::now().timestamp();
     let exp = now + 7 * 24 * 3600;

@@ -167,6 +167,20 @@ async fn login(
     if st.login_fail_count(&f.username).await >= 10 {
         return Err(AppError { status: axum::http::StatusCode::TOO_MANY_REQUESTS, message: "TooManyAttempts".into() });
     }
+    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+    let platform = if ua.contains("windows") { "windows".to_string() }
+        else if ua.contains("mac os") || ua.contains("macintosh") { "macos".to_string() }
+        else if ua.contains("android") { "android".to_string() }
+        else if ua.contains("iphone") || ua.contains("ipad") { "ios".to_string() }
+        else if ua.contains("linux") { "linux".to_string() }
+        else { "unknown".to_string() };
+    let ip = headers.get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
+        .unwrap_or_else(|| peer.ip().to_string());
     let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = $1 LIMIT 1")
         .bind(&f.username)
         .fetch_optional(&st.pool)
@@ -180,12 +194,14 @@ async fn login(
             } else {
                 let n = st.note_login_fail(&f.username).await;
                 tracing::warn!("login failed for {} (attempt {})", f.username, n);
+                crate::routes::api::record_login_fail(&st.pool, "web-console", &platform, &ip, &f.username).await;
                 return Err(AppError::bad("UsernameOrPasswordError"));
             }
         }
     };
     let _ = st.clear_login_fail(&f.username).await;
     if user.status != 1 {
+        crate::routes::api::record_login_fail(&st.pool, "web-console", &platform, &ip, &f.username).await;
         return Err(AppError::bad("UserDisabled"));
     }
 
@@ -225,6 +241,7 @@ async fn login(
             // 2FA 失败也计入限速（防暴力尝试 TOTP/备用码）
             let n = st.note_login_fail(&f.username).await;
             tracing::warn!("2FA failed for {} (attempt {})", f.username, n);
+            crate::routes::api::record_login_fail(&st.pool, "web-console", &platform, &ip, &f.username).await;
             return Err(AppError::bad("InvalidOtp"));
         }
     }
@@ -240,20 +257,6 @@ async fn login(
     .await;
     // 管理后台登录也记入登录日志
     {
-        let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
-        let platform = if ua.contains("windows") { "windows".to_string() }
-            else if ua.contains("mac os") || ua.contains("macintosh") { "macos".to_string() }
-            else if ua.contains("android") { "android".to_string() }
-            else if ua.contains("iphone") || ua.contains("ipad") { "ios".to_string() }
-            else if ua.contains("linux") { "linux".to_string() }
-            else { "unknown".to_string() };
-        let ip = headers.get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
-            .unwrap_or_else(|| peer.ip().to_string());
         let _ = sqlx::query(
             "INSERT INTO login_logs (user_id, client, device_id, uuid, ip, type, platform) VALUES ($1,$2,$3,$4,$5,$6,$7)",
         )
@@ -2303,15 +2306,10 @@ async fn console_activity_list(State(st): State<AppState>, Query(q): Query<HashM
             SELECT 'ac' AS src, ac.id, ac.user_id, u.username, ac.action, ac.detail, ac.ip, ac.created_at
             FROM audit_consoles ac LEFT JOIN users u ON u.id = ac.user_id
             UNION ALL
-            SELECT 'lg' AS src, l.id, l.user_id, u.username, '登录' AS action,
-                   CASE l.platform
-                       WHEN 'windows' THEN 'Web 控制台（Windows）'
-                       WHEN 'macos' THEN 'Web 控制台（macOS）'
-                       WHEN 'linux' THEN 'Web 控制台（Linux）'
-                       WHEN 'android' THEN 'Web 控制台（Android）'
-                       WHEN 'ios' THEN 'Web 控制台（iPhone/iPad）'
-                       ELSE 'Web 控制台'
-                   END AS detail,
+            SELECT 'lg' AS src, l.id, l.user_id, u.username,
+                   CASE WHEN l.type = 'fail' THEN '登录失败' ELSE '登录' END AS action,
+                   '登录 Web 控制台' AS detail,
+
                    l.ip, l.created_at
             FROM login_logs l LEFT JOIN users u ON u.id = l.user_id
             WHERE l.client = 'web-console'
