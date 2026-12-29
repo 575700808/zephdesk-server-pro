@@ -18,7 +18,6 @@ pub struct User {
     pub role_id: i64,
     pub company_id: i64,
     pub department_id: i64,
-    pub location_id: i64,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -316,11 +315,3 @@ pub struct Department {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct Location {
-    pub id: i64,
-    pub name: String,
-    pub company_id: i64,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
-}

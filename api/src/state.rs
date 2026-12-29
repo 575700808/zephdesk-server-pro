@@ -54,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/017_build_artifacts.sql"),
     include_str!("../migrations/018_server_upgrades.sql"),
     include_str!("../migrations/019_github_config.sql"),
+    include_str!("../migrations/020_drop_location.sql"),
 ];
 
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {

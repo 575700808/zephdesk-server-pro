@@ -59,7 +59,7 @@ async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult
         "id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
         "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status,
         "role_id": u.role_id, "company_id": u.company_id,
-        "department_id": u.department_id, "location_id": u.location_id,
+        "department_id": u.department_id,
     })))
 }
 

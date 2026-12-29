@@ -285,7 +285,7 @@ async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult
     let u = require(&st, &headers).await?;
     Ok(ok(json!({
         "id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
-        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id,
     })))
 }
 
@@ -323,7 +323,7 @@ async fn user_list(State(st): State<AppState>, Query(q): Query<HashMap<String, S
     let list: Vec<Value> = rows
         .iter()
         .map(|u| json!({"id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
-            "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+            "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id,
             "remark": u.remark, "created_at": u.created_at, "updated_at": u.updated_at}))
         .collect();
     Ok(ok(page(list, total, p, s)))
@@ -336,7 +336,7 @@ async fn user_detail(State(st): State<AppState>, Path(id): Path<i64>) -> AResult
         .await?
         .ok_or_else(|| AppError::not_found("user not found"))?;
     Ok(ok(json!({"id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
-        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id, "location_id": u.location_id,
+        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status, "role_id": u.role_id, "company_id": u.company_id, "department_id": u.department_id,
         "remark": u.remark})))
 }
 
@@ -366,14 +366,12 @@ pub struct UserInput {
     pub company_id: i64,
     #[serde(default)]
     pub department_id: i64,
-    #[serde(default)]
-    pub location_id: i64,
 }
 
 async fn user_create(State(st): State<AppState>, Json(f): Json<UserInput>) -> AResult {
     let status = if f.status == 0 { 1 } else { f.status };
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username, password, email, nickname, group_id, is_admin, status, remark, role_id, company_id, department_id, location_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
+        "INSERT INTO users (username, password, email, nickname, group_id, is_admin, status, remark, role_id, company_id, department_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
     )
     .bind(&f.username)
     .bind(&f.password)
@@ -386,7 +384,6 @@ async fn user_create(State(st): State<AppState>, Json(f): Json<UserInput>) -> AR
     .bind(f.role_id)
     .bind(f.company_id)
     .bind(f.department_id)
-    .bind(f.location_id)
     .fetch_one(&st.pool)
     .await?;
     Ok(ok(json!({"id": id})))
@@ -407,7 +404,7 @@ async fn user_update(State(st): State<AppState>, Json(f): Json<UserInput>) -> AR
         }
     }
     let res = sqlx::query(
-        "UPDATE users SET username=$1, email=$2, nickname=$3, group_id=$4, is_admin=$5, status=$6, remark=$7, role_id=$8, company_id=$9, department_id=$10, location_id=$11, updated_at=now() WHERE id=$12",
+        "UPDATE users SET username=$1, email=$2, nickname=$3, group_id=$4, is_admin=$5, status=$6, remark=$7, role_id=$8, company_id=$9, department_id=$10, updated_at=now() WHERE id=$11",
     )
     .bind(&f.username)
     .bind(&f.email)
@@ -419,7 +416,6 @@ async fn user_update(State(st): State<AppState>, Json(f): Json<UserInput>) -> AR
     .bind(f.role_id)
     .bind(f.company_id)
     .bind(f.department_id)
-    .bind(f.location_id)
     .bind(f.id)
     .execute(&st.pool)
     .await;
@@ -2244,7 +2240,7 @@ async fn auth_middleware(
                             // 有任意管理能力才算 admin 端用户
                             ["devices.view","users.view","users.create","users.edit","users.delete",
                              "groups.manage","device_groups.manage","settings.manage","logs.view",
-                             "companies.manage","departments.manage","locations.manage","roles.manage"]
+                             "companies.manage","departments.manage","roles.manage"]
                                 .iter()
                                 .any(|k| p.get(*k).and_then(|v| v.as_bool()).unwrap_or(false))
                         }
@@ -2422,7 +2418,7 @@ fn needed_perm_for_path(path: &str) -> Option<&'static str> {
         return Some(crate::perm::SETTINGS_MANAGE);
     }
     // 角色/组织 管理
-    if p.starts_with("role/") || p.starts_with("company/") || p.starts_with("department/") || p.starts_with("location/") {
+    if p.starts_with("role/") || p.starts_with("company/") || p.starts_with("department/") {
         return Some(crate::perm::SETTINGS_MANAGE);
     }
     // 品牌设置（白标）

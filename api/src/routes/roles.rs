@@ -1,5 +1,5 @@
 //! 角色/组织管理接口（Snipe-IT 风格）
-//! /api/admin/role/*  /api/admin/company/*  /api/admin/department/*  /api/admin/location/*
+//! /api/admin/role/*  /api/admin/company/*  /api/admin/department/*   
 
 use std::collections::HashMap;
 use axum::{
@@ -31,10 +31,6 @@ pub fn router() -> Router<AppState> {
         .route("/department/create", post(dept_create))
         .route("/department/update", post(dept_update))
         .route("/department/delete", post(dept_delete))
-        .route("/location/list", get(loc_list))
-        .route("/location/create", post(loc_create))
-        .route("/location/update", post(loc_update))
-        .route("/location/delete", post(loc_delete))
 }
 
 // ---------- 角色 ----------
@@ -204,43 +200,3 @@ async fn dept_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResu
     Ok(ok("success"))
 }
 
-// ---------- 位置 ----------
-
-async fn loc_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
-    let (p, s) = pagination(&q);
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM locations").fetch_one(&st.pool).await?;
-    let rows = sqlx::query_as::<_, Location>("SELECT * FROM locations ORDER BY id LIMIT $1 OFFSET $2")
-        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
-    let list: Vec<Value> = rows.iter().map(|l| json!({
-        "id": l.id, "name": l.name, "company_id": l.company_id,
-        "created_at": l.created_at, "updated_at": l.updated_at
-    })).collect();
-    Ok(ok(page(list, total, p, s)))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LocInput {
-    #[serde(default)] pub id: i64,
-    #[serde(default)] pub name: String,
-    #[serde(default)] pub company_id: i64,
-}
-
-async fn loc_create(State(st): State<AppState>, Json(f): Json<LocInput>) -> AResult {
-    if f.name.trim().is_empty() { return Err(AppError::bad("name is required")); }
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO locations (name, company_id) VALUES ($1,$2) RETURNING id",
-    ).bind(&f.name).bind(f.company_id).fetch_one(&st.pool).await?;
-    Ok(ok(json!({"id": id})))
-}
-
-async fn loc_update(State(st): State<AppState>, Json(f): Json<LocInput>) -> AResult {
-    if f.id <= 0 { return Err(AppError::bad("id is required")); }
-    sqlx::query("UPDATE locations SET name=$1, company_id=$2, updated_at=now() WHERE id=$3")
-        .bind(&f.name).bind(f.company_id).bind(f.id).execute(&st.pool).await?;
-    Ok(ok("success"))
-}
-
-async fn loc_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
-    sqlx::query("DELETE FROM locations WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok("success"))
-}
