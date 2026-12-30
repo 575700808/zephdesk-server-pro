@@ -249,16 +249,16 @@ export default function CustomClientsPage() {
           </Form.Item>
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item name="host" label="ID Server"><Input placeholder="10.1.1.132:21116" /></Form.Item>
+              <Form.Item name="host" label="ID Server"><Input placeholder="your-server:21116" /></Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item name="key" label="Key"><Input placeholder="public key" /></Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="api_server" label="API Server"><Input placeholder="http://10.1.1.132:21114" /></Form.Item>
+              <Form.Item name="api_server" label="API Server"><Input placeholder="http://your-server:21114" /></Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="relay_server" label="Relay Server"><Input placeholder="10.1.1.132:21117" /></Form.Item>
+              <Form.Item name="relay_server" label="Relay Server"><Input placeholder="your-server:21117" /></Form.Item>
             </Col>
           </Row>
           <Space>
@@ -315,7 +315,7 @@ export default function CustomClientsPage() {
             <Select style={{ width: 110 }} value={gh.proxy_scheme || "http"}
               onChange={(v) => setGh({ ...gh, proxy_scheme: v })}
               options={[{ value: "http", label: "HTTP" }, { value: "https", label: "HTTPS" }, { value: "socks5", label: "SOCKS5" }]} />
-            <Input style={{ width: 150 }} placeholder="地址 10.1.1.180"
+            <Input style={{ width: 150 }} placeholder="地址 proxy-server"
               value={gh.proxy_host || ""} onChange={(e) => setGh({ ...gh, proxy_host: e.target.value })} />
             <Input style={{ width: 80 }} placeholder="端口"
               value={gh.proxy_port || ""} onChange={(e) => setGh({ ...gh, proxy_port: Number(e.target.value) || 0 })} />
@@ -326,7 +326,7 @@ export default function CustomClientsPage() {
               value={gh.proxy_pass_input || ""} onChange={(e) => setGh({ ...gh, proxy_pass_input: e.target.value })} />
           </Space>
           <Typography.Text type="secondary">
-            ⓘ 协议默认 HTTP；地址里带 scheme（如 socks5://10.1.1.180:7898）时以地址为准。
+            ⓘ 协议默认 HTTP；地址里带 scheme（如 socks5://proxy-server:7898）时以地址为准。
           </Typography.Text>
 
           <div style={{ marginTop: 8 }}>

@@ -53,6 +53,6 @@ export default defineConfig({
   npmClient: "npm",
   esbuildMinifyIIFE: true,
   proxy: {
-    "/api": { target: "http://10.1.1.131:21199", changeOrigin: true },
+    "/api": { target: "http://127.0.0.1:21199", changeOrigin: true },
   },
 });
