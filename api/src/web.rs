@@ -330,7 +330,17 @@ pub async fn admin_service(State(st): State<AppState>, req: Request) -> Response
     // SPA fallback
     let index_path = format!("{}/index.html", st.cfg.admin_dir);
     match tokio::fs::read_to_string(&index_path).await {
-        Ok(html) => (
+        Ok(html) => {
+            // favicon：umi 对 favicons/links 配置行为不稳，服务端直接注入 link
+            let html = if !html.contains("shortcut icon") {
+                html.replace(
+                    "</head>",
+                    "<link rel=\"shortcut icon\" href=\"/console/favicon.ico\" type=\"image/x-icon\"/>\n</head>",
+                )
+            } else {
+                html
+            };
+            (
             StatusCode::OK,
             [
                 (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
