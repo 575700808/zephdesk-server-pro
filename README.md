@@ -2,9 +2,9 @@
   <img src="docs/zephdesk-logo.svg" width="96" alt="ZephDesk logo"/>
 </p>
 
-> ⚠️ **本仓库已拆分**：API 服务端迁至 [zephdesk-api](https://github.com/575700808/zephdesk-api)，
-> 管理控制台前端迁至 [zephdesk-console](https://github.com/575700808/zephdesk-console)（历史提交均已保留）。
-> 本仓库转为归档，不再更新。
+> **仓库结构**：本仓库是 ZephDesk Server Pro 的**开发主仓**（monorepo：`api/` + `admin/`）。
+> 发布视图随主仓同步：API 服务端 → [zephdesk-api](https://github.com/575700808/zephdesk-api)，
+> 管理控制台前端 → [zephdesk-console](https://github.com/575700808/zephdesk-console)。
 
 # ZephDesk Server Pro
 
