@@ -222,7 +222,7 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
             });
             let opt_json = serde_json::to_string(&opt_cfg).unwrap_or_default();
             let prefill = format!(
-                "<script>try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}</script>\n",
+                "<script>try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}\n                try{{var rd=localStorage.getItem('rd-token');var cur=localStorage.getItem('wc-option:local:access_token');\n                if(rd&&rd!==cur){{localStorage.setItem('wc-option:local:access_token',rd);\n                fetch('/api/user/info',{{headers:{{Authorization:'Bearer '+rd}}}}).then(function(r){{return r.json()}}).then(function(d){{if(d&&d.name){{localStorage.setItem('wc-option:local:user_info',JSON.stringify({{name:d.name,status:d.status||1}}))}}}}).catch(function(){{}});\n                }}else if(!rd&&cur){{localStorage.removeItem('wc-option:local:access_token');localStorage.removeItem('wc-option:local:user_info');}}\n                }}catch(e){{}}</script>\n",
                 opt_json.replace('\'', "\\'")
             );
             html = html.replace("</head>", &format!("{}\n</head>", prefill));
