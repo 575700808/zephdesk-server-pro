@@ -425,13 +425,24 @@ async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
     }
     rows.iter().map(|r| {
         let tags_val: Value = serde_json::from_str(&r.tags).unwrap_or(json!([]));
+        let fam = if r.platform.is_empty() {
+            info_map.get(&r.id).map(|x| x.0.clone()).unwrap_or_default().to_lowercase()
+        } else {
+            r.platform.clone().to_lowercase()
+        };
+        let platform_val = match fam.as_str() {
+            "macos" | "mac" | "mac os" => "Mac OS".to_string(),
+            "linux" => "Linux".to_string(),
+            "android" => "Android".to_string(),
+            _ => "Windows".to_string(),
+        };
         json!({
             "id": r.id,
             "hash": r.hash,
             "password": r.password,
             "username": if r.username.is_empty() { info_map.get(&r.id).map(|x| x.2.clone()).unwrap_or_default() } else { r.username.clone() },
             "hostname": if r.hostname.is_empty() { info_map.get(&r.id).map(|x| x.1.clone()).unwrap_or_default() } else { r.hostname.clone() },
-            "platform": if r.platform.is_empty() { info_map.get(&r.id).map(|x| x.0.clone()).unwrap_or_default() } else { r.platform.clone() },
+            "platform": platform_val,
             "alias": r.alias,
             "tags": tags_val,
             "forceAlwaysRelay": r.force_always_relay,
@@ -801,34 +812,8 @@ async fn ab_peers(
     // （不是 {code,data:{list}} 包装；包装会让它找不到 data → 「地址簿内无被控端」）
     // 每项用 A.x2() 解析 —— 要 camelCase 字段（forceAlwaysRelay/rdpPort/rdpUsername/loginName）。
     let total = list.len() as i64;
-    let peers: Vec<Value> = list
-        .iter()
-        .map(|v| {
-            // 把 DB 行值转成 x2() 期望的 peer 形状
-            let g = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
-            let tags_val = match g("tags") {
-                Value::String(ref t) => serde_json::from_str::<Value>(t).unwrap_or(json!([])),
-                Value::Array(_) => g("tags"),
-                _ => json!([]),
-            };
-            json!({
-                "id": g("id"),
-                "hash": g("hash"),
-                "password": g("password"),
-                "username": g("username"),
-                "hostname": g("hostname"),
-                "platform": g("platform"),
-                "alias": g("alias"),
-                "tags": tags_val,
-                "forceAlwaysRelay": g("force_always_relay"),
-                "rdpPort": g("rdp_port"),
-                "rdpUsername": g("rdp_username"),
-                "loginName": g("login_name"),
-                "online": g("online"),
-                "collection_id": g("collection_id"),
-            })
-        })
-        .collect();
+    // 与 /api/ab/personal 一致：peers 表回填 os/hostname/username + 120s 实时在线
+    let peers = build_ab_peers(&st, &rows).await;
     Ok(Json(json!({ "data": peers, "total": total })))
 }
 
