@@ -2505,8 +2505,13 @@ async fn auth_middleware(
             None => false,
         };
         if !admin_ok {
-            use axum::response::IntoResponse;
-            return AppError::forbidden("AdminOnly").into_response();
+            // 自助白名单：当前用户信息 / 修改自己密码（任何登录用户可用）
+            let self_path = req.uri().path().to_string();
+            let self_svc = self_path.contains("/user/current") || self_path.contains("/user/changeCurPwd");
+            if !self_svc {
+                use axum::response::IntoResponse;
+                return AppError::forbidden("AdminOnly").into_response();
+            }
         }
 
         // 细粒度权限位检查：按请求路径匹配所需权限（super_admin 直接跳过）
