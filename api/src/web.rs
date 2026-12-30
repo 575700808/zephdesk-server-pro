@@ -54,6 +54,13 @@ pub async fn web2_index(State(st): State<AppState>) -> Response {
             // SSO：管理后台 rd-token → WebClient 登录态
             let sso = r#"<script>(function(){try{var t=localStorage.getItem("rd-token");if(t){localStorage.setItem("wc-option:local:access_token",t);var raw=localStorage.getItem("rd-user");var u=raw?JSON.parse(raw):null;if(u){localStorage.setItem("wc-option:local:user_info",JSON.stringify({name:u.username||"",display_name:u.nickname||"",avatar:u.avatar||"",status:u.status||1}));}localStorage.setItem("wc-my-id",u.id||"");}}}catch(e){}})();</script>"#;
             html = html.replace("</head>", &format!("{}\n</head>", sso));
+            // ZephDesk 品牌
+            html = html.replace("<title>RustDesk</title>", "<title>ZephDesk</title>");
+            html = html.replace("ZephDesk (Preview)", "ZephDesk");
+            html = html.replace("RustDesk (Preview)", "ZephDesk");
+            html = html.replace("content=\"RustDesk\"", "content=\"ZephDesk\"");
+            html = html.replace("RustDesk Web Client V2 Preview", "ZephDesk");
+            html = html.replace("RustDesk Web Client V2", "ZephDesk");
             (
                 StatusCode::OK,
                 [
@@ -85,7 +92,16 @@ pub async fn web2_service(State(st): State<AppState>, req: Request) -> Response 
     }
     let file_path = format!("{}/{}", st.cfg.web2_dir, rel);
     match tokio::fs::read(&file_path).await {
-        Ok(data) => {
+        Ok(mut data) => {
+            // 品牌替换：main.dart.js 的内置标题、manifest 的应用名
+            if rel.ends_with("main.dart.js") {
+                let t = String::from_utf8_lossy(&data).replace("RustDesk Web Client V2 (Preview)", "ZephDesk");
+                data = t.into_bytes();
+            }
+            if rel.ends_with("manifest.json") {
+                let t = String::from_utf8_lossy(&data).replace("\"rustdesk\"", "\"zephdesk\"");
+                data = t.into_bytes();
+            }
             let ct = mime_for(&file_path);
             (
                 StatusCode::OK,
@@ -114,7 +130,7 @@ pub async fn web2_config_js(State(st): State<AppState>) -> Response {
         }
     }
     let js = format!(
-        "localStorage.setItem('api-server', '{}');\nlocalStorage.setItem('wc-api-server', '{}');\nlocalStorage.setItem('wc-custom-rendezvous-server', '{}');\nlocalStorage.setItem('wc-relay-server', '{}');\nlocalStorage.setItem('wc-key', '{}');\n",
+        "localStorage.setItem('api-server', '{}');\nlocalStorage.setItem('wc-api-server', '{}');\nlocalStorage.setItem('wc-custom-rendezvous-server', '{}');\nlocalStorage.setItem('wc-relay-server', '{}');\nlocalStorage.setItem('wc-key', '{}');\nlocalStorage.setItem('app-name', 'ZephDesk');\nsessionStorage.setItem('wc-custom-app-name', 'ZephDesk');\nsessionStorage.setItem('wc-custom-default:app-name', 'ZephDesk');\n",
         st.cfg.api_server, st.cfg.api_server, st.cfg.id_server, st.cfg.relay_server, eff_key
     );
     (
