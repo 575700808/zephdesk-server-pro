@@ -38,6 +38,10 @@ export default function AdminLayout() {
   }, []);
   const navigate = useNavigate();
   const location = useLocation();
+  // 登录守卫：未登录一律回登录页
+  React.useEffect(() => {
+    if (!localStorage.getItem("rd-token")) navigate("/login", { replace: true });
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const screens = Grid.useBreakpoint();

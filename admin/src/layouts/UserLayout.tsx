@@ -17,6 +17,10 @@ export default function UserLayout() {
   const { mode, resolved, setMode } = useThemeMode();
   const dark = resolved === "dark";
   const navigate = useNavigate();
+  // 登录守卫：未登录一律回登录页
+  React.useEffect(() => {
+    if (!localStorage.getItem("rd-token")) navigate("/login", { replace: true });
+  }, []);
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const screens = Grid.useBreakpoint();
