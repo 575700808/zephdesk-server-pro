@@ -292,6 +292,12 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
 /// 静态文件存在则返回；否则回落到 index.html（前端路由由 SPA 处理）
 pub async fn admin_service(State(st): State<AppState>, req: Request) -> Response {
     let uri_path = req.uri().path().to_string();
+    // 旧入口 /admin、/admin/* → 302 /console/admin/*（umi 路由只认 /console/ 前缀，/admin 下会白屏）
+    if uri_path == "/admin" || uri_path.starts_with("/admin/") {
+        let sub = uri_path.strip_prefix("/admin").unwrap_or("");
+        let target = if sub.is_empty() { "/console/admin".to_string() } else { format!("/console/admin{}", sub) };
+        return (StatusCode::FOUND, [(axum::http::header::LOCATION, target)]).into_response();
+    }
     // base 已改为 /console/：静态资源在 /console/<file>，路由在 /console/(login|admin/*|user/*)
     // 兼容旧的 /console/admin/* 与 /admin/*
     let rel = uri_path
