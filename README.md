@@ -1,4 +1,14 @@
+<p align="center">
+  <img src="docs/zephdesk-logo.svg" width="96" alt="ZephDesk logo"/>
+</p>
+
 # ZephDesk Server Pro
+
+<p align="center">
+  <a href="https://github.com/575700808/zephdesk-server-pro/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg"/></a>
+  <a href="https://github.com/575700808/zephdesk"><img src="https://img.shields.io/badge/series-ZephDesk-6c5ce7.svg"/></a>
+  <img src="https://img.shields.io/badge/platform-web-rust-orange.svg"/>
+</p>
 
 **ZephDesk Server Pro** = 自研的远程桌面管理后端 + Web 控制台。
 
