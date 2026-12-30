@@ -76,6 +76,13 @@ fn build_app(state: AppState) -> Router {
     app = app
         .route("/", axum::routing::get(web::root_redirect))
         // 新路径：/console/web（WebClient）、/console/admin（管理后台）
+        .route("/console/web2", axum::routing::get(web::web2_index))
+        .route("/webclient-config/index.js", axum::routing::get(web::web2_config_js))
+        .route("/console/web2/", axum::routing::get(web::web2_service))
+        .route("/console/web2/{*path}", axum::routing::get(web::web2_service))
+        .route("/webclient2", axum::routing::get(web::web2_index))
+        .route("/webclient2/", axum::routing::get(web::web2_service))
+        .route("/webclient2/{*path}", axum::routing::get(web::web2_service))
         .route("/console/web", axum::routing::get(web::web_service))
         .route("/console/web/", axum::routing::get(web::web_service))
         .route("/console/web/{*path}", axum::routing::get(web::web_service))

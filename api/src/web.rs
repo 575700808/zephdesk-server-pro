@@ -46,6 +46,88 @@ pub async fn web_service(State(st): State<AppState>, req: Request) -> Response {
     }
 }
 
+/// /console/web2/ 入口：注入 webclient-config 引用（已在 html 内）+ SSO token
+pub async fn web2_index(State(st): State<AppState>) -> Response {
+    let path = format!("{}/index.html", st.cfg.web2_dir);
+    match tokio::fs::read_to_string(&path).await {
+        Ok(mut html) => {
+            // SSO：管理后台 rd-token → WebClient 登录态
+            let sso = r#"<script>(function(){try{var t=localStorage.getItem("rd-token");if(t){localStorage.setItem("wc-option:local:access_token",t);var raw=localStorage.getItem("rd-user");var u=raw?JSON.parse(raw):null;if(u){localStorage.setItem("wc-option:local:user_info",JSON.stringify({name:u.username||"",display_name:u.nickname||"",avatar:u.avatar||"",status:u.status||1}));}localStorage.setItem("wc-my-id",u.id||"");}}}catch(e){}})();</script>"#;
+            html = html.replace("</head>", &format!("{}\n</head>", sso));
+            (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                    (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
+                ],
+                html,
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::NOT_FOUND, format!("webclient2 not found at {path}: {e}")).into_response(),
+    }
+}
+
+/// 静态文件
+pub async fn web2_service(State(st): State<AppState>, req: Request) -> Response {
+    let uri_path = req.uri().path().to_string();
+    let rel = uri_path
+        .strip_prefix("/console/web2")
+        .or_else(|| uri_path.strip_prefix("/webclient2"))
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_string();
+    if rel.is_empty() || rel == "index.html" {
+        return web2_index(State(st)).await;
+    }
+    if rel.contains("..") {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+    let file_path = format!("{}/{}", st.cfg.web2_dir, rel);
+    match tokio::fs::read(&file_path).await {
+        Ok(data) => {
+            let ct = mime_for(&file_path);
+            (
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, ct.to_string()),
+                    (axum::http::header::CACHE_CONTROL, REVALIDATE.to_string()),
+                ],
+                data,
+            )
+                .into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
+}
+
+/// /webclient-config/index.js：WebClient 服务器配置动态下发
+pub async fn web2_config_js(State(st): State<AppState>) -> Response {
+    // key 兜底与 index 一致
+    let mut eff_key = st.cfg.key.clone();
+    if eff_key.is_empty() {
+        for cand in ["/data/id_ed25519.pub", "/app/data/id_ed25519.pub"] {
+            if let Ok(t) = std::fs::read_to_string(cand) {
+                let t = t.trim().to_string();
+                if !t.is_empty() { eff_key = t; break; }
+            }
+        }
+    }
+    let js = format!(
+        "localStorage.setItem('api-server', '{}');\nlocalStorage.setItem('wc-api-server', '{}');\nlocalStorage.setItem('wc-custom-rendezvous-server', '{}');\nlocalStorage.setItem('wc-relay-server', '{}');\nlocalStorage.setItem('wc-key', '{}');\n",
+        st.cfg.api_server, st.cfg.api_server, st.cfg.id_server, st.cfg.relay_server, eff_key
+    );
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, "application/javascript; charset=utf-8".to_string()),
+            (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
+        ],
+        js,
+    )
+        .into_response()
+}
+
 fn mime_for(p: &str) -> &'static str {
     let lower = p.to_lowercase();
     if lower.ends_with(".html") {
