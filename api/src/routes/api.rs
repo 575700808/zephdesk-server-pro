@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use sqlx::Row;
 use axum::{
     extract::ConnectInfo,
     extract::{Path, Query, State},
@@ -401,23 +402,43 @@ async fn device_group_accessible(
 
 
 /// 把 AddressBook 行转成 WebClient 期望的 peer JSON（camelCase 字段）
-fn build_ab_peers(rows: &[AddressBook]) -> Vec<Value> {
+async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
+    // 实时在线状态：以 peers 表 last_online_time（120 秒内）为准，不再用静态列
+    let now = chrono::Utc::now().timestamp();
+    let online_rows = sqlx::query(
+        "SELECT id, last_online_time, os, hostname, username FROM peers WHERE last_online_time > $1",
+    )
+    .bind(now - 120)
+    .fetch_all(&st.pool)
+    .await
+    .unwrap_or_default();
+    let mut online_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut info_map: std::collections::HashMap<String, (String, String, String)> = std::collections::HashMap::new();
+    for r in &online_rows {
+        let id: String = r.get("id");
+        online_map.insert(id.clone(), true);
+        let os: String = r.get("os");
+        let family = os.split(" / ").next().unwrap_or("").to_string();
+        let hostname: String = r.get("hostname");
+        let uname: String = r.get("username");
+        info_map.insert(id, (family, hostname, uname));
+    }
     rows.iter().map(|r| {
         let tags_val: Value = serde_json::from_str(&r.tags).unwrap_or(json!([]));
         json!({
             "id": r.id,
             "hash": r.hash,
             "password": r.password,
-            "username": r.username,
-            "hostname": r.hostname,
-            "platform": r.platform,
+            "username": if r.username.is_empty() { info_map.get(&r.id).map(|x| x.2.clone()).unwrap_or_default() } else { r.username.clone() },
+            "hostname": if r.hostname.is_empty() { info_map.get(&r.id).map(|x| x.1.clone()).unwrap_or_default() } else { r.hostname.clone() },
+            "platform": if r.platform.is_empty() { info_map.get(&r.id).map(|x| x.0.clone()).unwrap_or_default() } else { r.platform.clone() },
             "alias": r.alias,
             "tags": tags_val,
             "forceAlwaysRelay": r.force_always_relay,
             "rdpPort": r.rdp_port,
             "rdpUsername": r.rdp_username,
             "loginName": r.login_name,
-            "online": r.online,
+            "online": online_map.get(&r.id).copied().unwrap_or(false),
             "collection_id": r.collection_id,
         })
     }).collect()
@@ -489,7 +510,7 @@ async fn ab_get(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<V
     //     "tag_colors": "<json string>" }
     // 字段是 camelCase（不是 DB 的下划线命名）。之前我们返回 {list,total} → peers 找不到 →
     // WebClient 显示「地址簿内无被控端」。
-    let peers = build_ab_peers(&rows);
+    let peers = build_ab_peers(&st, &rows).await;
 
     let inner = json!({ "tags": [], "peers": peers, "tag_colors": "{}" });
     // data 必须是 JSON 字符串（WebClient 做 JSON.parse(resp.data)）
@@ -585,7 +606,7 @@ async fn ab_personal(State(st): State<AppState>, headers: HeaderMap) -> Result<J
     .bind(u.id)
     .fetch_all(&st.pool)
     .await?;
-    let peers = build_ab_peers(&rows);
+    let peers = build_ab_peers(&st, &rows).await;
     // WebClient 的 /api/ab/personal 解析（main.dart.js EI/aNc）读的是【顶层】的 `guid`：
     //   n.e = J.U(j, "guid")
     // 没有 guid → n.e=null → 「我的地址簿」集合不会被加入 → 地址簿下拉消失（只剩标签）。
