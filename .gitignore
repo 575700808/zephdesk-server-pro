@@ -13,3 +13,4 @@ admin/src/.umi-production/
 # misc
 *.log
 .DS_Store
+admin/src/.umi-production/
