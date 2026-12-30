@@ -51,6 +51,51 @@ pub async fn web2_index(State(st): State<AppState>) -> Response {
     let path = format!("{}/index.html", st.cfg.web2_dir);
     match tokio::fs::read_to_string(&path).await {
         Ok(mut html) => {
+            // key 兜底：KEY 环境变量为空时回退 KEY_FILE / /data/id_ed25519.pub（与 index_handler 同源）
+            let mut eff_key = st.cfg.key.clone();
+            if eff_key.is_empty() {
+                for cand in ["/data/id_ed25519.pub", "/app/data/id_ed25519.pub"] {
+                    if let Ok(t) = std::fs::read_to_string(cand) {
+                        let t = t.trim().to_string();
+                        if !t.is_empty() { eff_key = t; break; }
+                    }
+                }
+            }
+            let mut cfg = String::new();
+            cfg.push_str("app-name=ZephDesk\n");
+            let has_any = !st.cfg.id_server.is_empty()
+                || !st.cfg.relay_server.is_empty()
+                || !st.cfg.api_server.is_empty()
+                || !eff_key.is_empty();
+            if has_any {
+                cfg.push_str("\n[default-settings]\n");
+                if !st.cfg.id_server.is_empty() {
+                    cfg.push_str(&format!("custom-rendezvous-server={}\n", st.cfg.id_server));
+                }
+                if !st.cfg.relay_server.is_empty() {
+                    cfg.push_str(&format!("relay-server={}\n", st.cfg.relay_server));
+                }
+                if !st.cfg.api_server.is_empty() {
+                    cfg.push_str(&format!("api-server={}\n", st.cfg.api_server));
+                }
+                if !eff_key.is_empty() {
+                    cfg.push_str(&format!("key={}\n", eff_key));
+                }
+            }
+            html = html.replace("{{CUSTOM_CONFIG}}", &cfg);
+            // 直接预写 flutter options 存储（连接时读取的 store）：key/服务器地址服务端托管
+            let opt_cfg = serde_json::json!({
+                "custom-rendezvous-server": st.cfg.id_server,
+                "relay-server": st.cfg.relay_server,
+                "api-server": st.cfg.api_server,
+                "key": eff_key,
+            });
+            let opt_json = serde_json::to_string(&opt_cfg).unwrap_or_default();
+            let prefill = format!(
+                "<script>try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}\n                try{{var rd=localStorage.getItem('rd-token');var cur=localStorage.getItem('wc-option:local:access_token');\n                if(rd&&rd!==cur){{localStorage.setItem('wc-option:local:access_token',rd);\n                fetch('/api/user/info',{{headers:{{Authorization:'Bearer '+rd}}}}).then(function(r){{return r.json()}}).then(function(d){{if(d&&d.name){{localStorage.setItem('wc-option:local:user_info',JSON.stringify({{name:d.name,status:d.status||1}}))}}}}).catch(function(){{}});\n                }}else if(!rd&&cur){{localStorage.removeItem('wc-option:local:access_token');localStorage.removeItem('wc-option:local:user_info');}}\n                }}catch(e){{}}</script>\n",
+                opt_json.replace('\'', "\\'")
+            );
+            html = html.replace("</head>", &format!("{}\n</head>", prefill));
             // SSO：管理后台 rd-token → WebClient 登录态
             let sso = r#"<script>(function(){try{var t=localStorage.getItem("rd-token");if(t){localStorage.setItem("wc-option:local:access_token",t);var raw=localStorage.getItem("rd-user");var u=raw?JSON.parse(raw):null;if(u){localStorage.setItem("wc-option:local:user_info",JSON.stringify({name:u.username||"",display_name:u.nickname||"",avatar:u.avatar||"",status:u.status||1}));}localStorage.setItem("wc-my-id",u.id||"");}}}catch(e){}})();</script>"#;
             html = html.replace("</head>", &format!("{}\n</head>", sso));
