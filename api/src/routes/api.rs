@@ -402,7 +402,7 @@ async fn device_group_accessible(
 
 
 /// 把 AddressBook 行转成 WebClient 期望的 peer JSON（camelCase 字段）
-async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
+pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
     // 实时在线状态：以 peers 表 last_online_time（120 秒内）为准，不再用静态列
     let now = chrono::Utc::now().timestamp();
     let online_rows = sqlx::query(

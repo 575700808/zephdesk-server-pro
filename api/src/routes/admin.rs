@@ -706,7 +706,9 @@ async fn ab_list(State(st): State<AppState>, Query(q): Query<HashMap<String, Str
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM address_books").fetch_one(&st.pool).await?;
     let rows = sqlx::query_as::<_, AddressBook>("SELECT * FROM address_books ORDER BY row_id LIMIT $1 OFFSET $2")
         .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
-    Ok(ok(page(rows, total, p, s)))
+    // 与 /api/ab/peers 一致：peers 表回填 hostname/platform/username + 120s 实时在线
+    let filled = crate::routes::api::build_ab_peers(&st, &rows).await;
+    Ok(ok(page(filled, total, p, s)))
 }
 
 #[derive(Debug, Deserialize)]
