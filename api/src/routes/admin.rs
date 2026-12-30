@@ -2425,38 +2425,8 @@ async fn auth_middleware(
         }
     }
     if ok {
-        // 管理接口权限：除自助白名单（当前用户信息/改自己密码）外，要求管理员
-        let path = req.uri().path().to_string();
-        let self_service = path.contains("/user/current") || path.contains("/user/changeCurPwd");
-        if !self_service {
-            let uid = api_user_id.or_else(|| {
-                crate::routes::verify_jwt(&st, &token_for_uid.clone().unwrap_or_default())
-                    .ok()
-                    .and_then(Some)
-            });
-            let is_admin = match uid {
-                Some(id) => sqlx::query_scalar::<_, bool>(
-                    "SELECT COALESCE(is_admin, false) FROM users WHERE id = $1",
-                )
-                .bind(id)
-                .fetch_optional(&st.pool)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or(false),
-                None => false,
-            };
-            if !is_admin {
-                return axum::response::Response::builder()
-                    .status(axum::http::StatusCode::FORBIDDEN)
-                    .header(axum::http::header::CONTENT_TYPE, "application/json")
-                    .body(axum::body::Body::from(
-                        "{\"code\":-1,\"message\":\"forbidden: admin permission required\"}".to_string(),
-                    ))
-                    .unwrap();
-            }
-        }
         // 命中 API Token 时把 user_id 写进请求扩展，供 require() 复用
+        // （角色权限由后段 AdminOnly + needed_perm_for_path 细粒度检查统一处理）
         let mut req = req;
         if let Some(uid) = api_user_id {
             req.extensions_mut().insert(ApiTokenUser(uid));
