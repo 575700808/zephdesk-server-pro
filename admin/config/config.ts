@@ -11,6 +11,7 @@ export default defineConfig({
   publicPath: "/console/",
   history: { type: "browser" },
   title: "ZephDesk Console",
+  favicons: ["/console/favicon.ico"],
   routes: [
     { path: "/login", component: "@/pages/Login" },
     {
