@@ -94,8 +94,13 @@ pub async fn web2_service(State(st): State<AppState>, req: Request) -> Response 
     match tokio::fs::read(&file_path).await {
         Ok(mut data) => {
             // 品牌替换：main.dart.js 的内置标题、manifest 的应用名
-            if rel.ends_with("main.dart.js") {
-                let t = String::from_utf8_lossy(&data).replace("RustDesk Web Client V2 (Preview)", "ZephDesk");
+            if rel.ends_with("main.dart.js") || rel.ends_with("lang.js") {
+                let t = String::from_utf8_lossy(&data)
+                    .replace("RustDesk Web Client V2 (Preview)", "ZephDesk")
+                    .replace("RustDesk (Preview)", "ZephDesk")
+                    .replace("RustDesk", "ZephDesk")
+                    .replace("\" Web Client V2 (Preview)\"", "\"\"")
+                    .replace("\" (Preview)\"", "\"\"");
                 data = t.into_bytes();
             }
             if rel.ends_with("manifest.json") {
@@ -217,7 +222,7 @@ pub async fn index_handler(State(st): State<AppState>) -> Response {
             });
             let opt_json = serde_json::to_string(&opt_cfg).unwrap_or_default();
             let prefill = format!(
-                "<script>try{{indexedDB.deleteDatabase('wc-database');}}catch(e){{}}try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}</script>\n",
+                "<script>try{{var cfg=JSON.parse('{}');for(var k in cfg){{localStorage.setItem('wc-'+k,cfg[k])}}}}catch(e){{}}</script>\n",
                 opt_json.replace('\'', "\\'")
             );
             html = html.replace("</head>", &format!("{}\n</head>", prefill));
