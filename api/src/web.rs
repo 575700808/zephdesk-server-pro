@@ -341,14 +341,15 @@ pub async fn admin_service(State(st): State<AppState>, req: Request) -> Response
                 html
             };
             (
-            StatusCode::OK,
-            [
-                (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
-                (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
-            ],
-            html,
-        )
-            .into_response(),
+                StatusCode::OK,
+                [
+                    (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                    (axum::http::header::CACHE_CONTROL, NO_CACHE.to_string()),
+                ],
+                html,
+            )
+                .into_response()
+        }
         Err(e) => (StatusCode::NOT_FOUND, format!("admin ui not found at {index_path}: {e}")).into_response(),
     }
 }

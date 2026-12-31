@@ -1116,7 +1116,16 @@ pub struct SysInfoReq {
     #[serde(default)]
     pub gpu: String,
     #[serde(default)]
-    pub nics: String,
+    pub nics: serde_json::Value,
+}
+
+
+fn json_val_to_string(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
 }
 
 async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Json<Value> {
@@ -1131,7 +1140,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .flatten();
     if exists.is_some() {
         let _ = sqlx::query(
-            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12, nics=$13 WHERE id=$14",
+            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12, nics=$13, updated_at=now() WHERE id=$14",
         )
         .bind(&req.cpu)
         .bind(&req.hostname)
@@ -1145,7 +1154,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.board)
         .bind(&req.disks)
         .bind(&req.gpu)
-        .bind(&req.nics)
+        .bind(json_val_to_string(&req.nics))
         .bind(&req.id)
         .execute(&st.pool)
         .await;
@@ -1166,7 +1175,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.board)
         .bind(&req.disks)
         .bind(&req.gpu)
-        .bind(&req.nics)
+        .bind(json_val_to_string(&req.nics))
         .execute(&st.pool)
         .await;
     }
