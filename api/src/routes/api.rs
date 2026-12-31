@@ -406,7 +406,7 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
     // 实时在线状态：以 peers 表 last_online_time（120 秒内）为准，不再用静态列
     let now = chrono::Utc::now().timestamp();
     let online_rows = sqlx::query(
-        "SELECT id, last_online_time, os, hostname, username, mac, board, disks, gpu FROM peers",
+        "SELECT id, last_online_time, os, hostname, username, mac, board, disks, gpu, nics FROM peers",
     )
     .bind(now - 120)
     .fetch_all(&st.pool)
@@ -415,6 +415,7 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
     let mut online_map: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let mut info_map: std::collections::HashMap<String, (String, String, String)> = std::collections::HashMap::new();
     let mut hw_map: std::collections::HashMap<String, (String, String, String, String)> = std::collections::HashMap::new();
+    let mut nics_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for r in &online_rows {
         let id: String = r.get("id");
         online_map.insert(id.clone(), true);
@@ -426,7 +427,9 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
         let board: String = r.get("board");
         let disks: String = r.get("disks");
         let gpu: String = r.get("gpu");
-        hw_map.insert(id, (mac, board, disks, gpu));
+        let nics_v: String = r.get("nics");
+        nics_map.insert(id.clone(), nics_v);
+        hw_map.insert(id.clone(), (mac, board, disks, gpu));
         info_map.insert(id, (family, hostname, uname));
     }
     rows.iter().map(|r| {
@@ -452,6 +455,7 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
             "board": hw_map.get(&r.id).map(|x| x.1.clone()).unwrap_or_default(),
             "disks": hw_map.get(&r.id).map(|x| x.2.clone()).unwrap_or_default(),
             "gpu": hw_map.get(&r.id).map(|x| x.3.clone()).unwrap_or_default(),
+            "nics": serde_json::from_str::<serde_json::Value>(&nics_map.get(&r.id).cloned().unwrap_or_default()).unwrap_or(json!([])),
             "platform": platform_val,
             "alias": r.alias,
             "tags": tags_val,
@@ -1111,6 +1115,8 @@ pub struct SysInfoReq {
     pub disks: String,
     #[serde(default)]
     pub gpu: String,
+    #[serde(default)]
+    pub nics: String,
 }
 
 async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Json<Value> {
@@ -1125,7 +1131,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .flatten();
     if exists.is_some() {
         let _ = sqlx::query(
-            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12 WHERE id=$13",
+            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12, nics=$13 WHERE id=$14",
         )
         .bind(&req.cpu)
         .bind(&req.hostname)
@@ -1139,12 +1145,13 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.board)
         .bind(&req.disks)
         .bind(&req.gpu)
+        .bind(&req.nics)
         .bind(&req.id)
         .execute(&st.pool)
         .await;
     } else {
         let _ = sqlx::query(
-            "INSERT INTO peers (id, cpu, hostname, memory, os, username, uuid, version, last_online_time, mac, board, disks, gpu) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+            "INSERT INTO peers (id, cpu, hostname, memory, os, username, uuid, version, last_online_time, mac, board, disks, gpu, nics) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
         )
         .bind(&req.id)
         .bind(&req.cpu)
@@ -1159,6 +1166,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.board)
         .bind(&req.disks)
         .bind(&req.gpu)
+        .bind(&req.nics)
         .execute(&st.pool)
         .await;
     }
