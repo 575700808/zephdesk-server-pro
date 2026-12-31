@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { Card, Table, Tag, Button, Space, message, Popconfirm, Modal, Form, Input, Tabs, Switch } from "antd";
+import { Card, Table, Tag, Button, Space, message, Popconfirm, Modal, Form, Input, Tabs, Switch, Select } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
@@ -32,6 +32,18 @@ export default function AddressBook() {
 
   // ---- 回收站 ----
   const [trash, setTrash] = useState<any[]>([]);
+
+  // ---- 用户筛选（admin 可按用户查看地址簿）----
+  const [abUsers, setAbUsers] = useState<any[]>([]);
+  const [userFilter, setUserFilter] = useState<number | "all">("all");
+  useEffect(() => {
+    (async () => {
+      try {
+        const us = await api.users({ page: 1, page_size: 100 });
+        setAbUsers(us.list || []);
+      } catch { /* 非管理员拿不到用户列表：筛选器隐藏 */ }
+    })();
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,7 +81,16 @@ export default function AddressBook() {
     { title: t("ab.hostname"), dataIndex: "hostname", sorter: __S("hostname") },
     { title: t("ab.alias"), dataIndex: "alias", sorter: __S("alias") },
     { title: t("ab.username"), dataIndex: "username", sorter: __S("username") },
-    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform") },
+    {
+      title: t("ab.tags"), dataIndex: "tags", width: 160,
+      render: (v: any) => {
+        let arr: string[] = [];
+        if (Array.isArray(v)) arr = v;
+        else if (typeof v === "string" && v.trim()) { try { const j = JSON.parse(v); if (Array.isArray(j)) arr = j; } catch { arr = []; } }
+        return arr.length ? <Space size={4} wrap>{arr.map((x: string) => <Tag key={x} color="blue">{x}</Tag>)}</Space> : <span style={{ color: "#999" }}>-</span>;
+      },
+    },
+    { title: t("ab.system"), dataIndex: "platform", sorter: __S("platform") },
     {
       title: t("ab.online"), dataIndex: "online", sorter: __B("online"), width: 80,
       render: (v: boolean) => <Tag color={v ? "success" : "default"}>{v ? t("common.online") : t("common.offline")}</Tag>,
@@ -79,7 +100,11 @@ export default function AddressBook() {
       title: t("common.actions"), key: "action", width: 130,
       render: (_: any, r: any) => (
         <Space>
-          <Button size="small" onClick={() => { setEditing(r); form.setFieldsValue(r); setOpen(true); }}>{t("common.edit")}</Button>
+          <Button size="small" onClick={() => {
+            let tagsArr: string[] = [];
+            try { const j = typeof r.tags === "string" ? JSON.parse(r.tags) : r.tags; if (Array.isArray(j)) tagsArr = j; } catch {}
+            setEditing(r); form.setFieldsValue({ ...r, tags: tagsArr }); setOpen(true);
+          }}>{t("common.edit")}</Button>
           <Popconfirm title={t("common.deleteConfirm")} onConfirm={async () => {
             try { await api.abDelete(r.row_id); message.success(t("common.deleted")); load(); }
             catch (e: any) { message.error(e.message); }
@@ -93,9 +118,10 @@ export default function AddressBook() {
 
   const onSave = async () => {
     const v = await form.validateFields();
+    const payload = { ...v, tags: JSON.stringify(v.tags || []) };
     try {
-      if (editing) await api.abUpdate({ row_id: editing.row_id, ...v });
-      else await api.abCreate(v);
+      if (editing) await api.abUpdate({ row_id: editing.row_id, ...payload });
+      else await api.abCreate(payload);
       message.success(t("common.success"));
       setOpen(false); form.resetFields(); setEditing(null); load();
     } catch (e: any) { message.error(e.message); }
@@ -183,12 +209,22 @@ export default function AddressBook() {
         />
         {tab === "entries" && (
           <>
-            <Space style={{ marginBottom: 8 }}>
+            <Space style={{ marginBottom: 8 }} wrap>
               <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); setOpen(true); }}>
                 {t("common.add")}
               </Button>
+              {abUsers.length > 0 && (
+                <Select
+                  style={{ width: 200 }}
+                  value={userFilter}
+                  onChange={(v: any) => setUserFilter(v ?? "all")}
+                  allowClear
+                  placeholder={t("ab.filterUser")}
+                  options={[{ value: "all", label: t("ab.allUsers") }, ...abUsers.map((u: any) => ({ value: u.id, label: `${t("ab.filterUser")}: ${u.username}` }))]}
+                />
+              )}
             </Space>
-            <Table rowKey="row_id" size="small" columns={columns as any} dataSource={list}
+            <Table rowKey="row_id" size="small" columns={columns as any} dataSource={userFilter === "all" ? list : list.filter((x: any) => Number(x.user_id) === Number(userFilter))}
               loading={loading} pagination={{ pageSize: 20, total, showTotal: (n) => `共 ${n} 条` }} />
           </>
         )}
@@ -214,6 +250,18 @@ export default function AddressBook() {
           <Form.Item name="username" label={t("ab.username")}><Input /></Form.Item>
           <Form.Item name="hostname" label={t("ab.hostname")}><Input /></Form.Item>
           <Form.Item name="alias" label={t("ab.alias")}><Input /></Form.Item>
+          <Form.Item name="tags" label={t("ab.tags")}>
+            <Select mode="tags" style={{ width: "100%" }} placeholder={t("ab.tagsTip")} open={false} />
+          </Form.Item>
+          {abUsers.length > 0 && (
+            <Form.Item name="user_id" label={t("ab.userId")}>
+              <Select
+                options={abUsers.map((u: any) => ({ value: u.id, label: `${u.username} (#${u.id})` }))}
+                placeholder={t("ab.filterUser")}
+                allowClear
+              />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
 

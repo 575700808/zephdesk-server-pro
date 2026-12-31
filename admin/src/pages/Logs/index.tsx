@@ -145,11 +145,46 @@ export default function Logs() {
 
   const logColumns = [
     { title: t("common.id"), dataIndex: "id", sorter: __N("id"), width: 70 },
-    { title: t("common.user"), dataIndex: "username", sorter: __S("username"), width: 100, render: (v: string, r: any) => v || (r.log_type === "fail" ? (r.uuid || "-") : `#${r.user_id}`) },
-        { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip") },
-    { title: t("logs.type"), dataIndex: "log_type", sorter: __S("log_type"), width: 100, render: (v: string) => v === "fail" ? <Tag color="red">登录失败</Tag> : v === "account" ? "账号登录" : v },
-    { title: t("common.platform"), dataIndex: "platform", sorter: __S("platform"), width: 110, render: (v: string) => ({ windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iPhone/iPad", web: "Web 浏览器", unknown: "未知" } as any)[v] || v || "-" },
-        { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    { title: t("common.user"), dataIndex: "username", width: 110, render: (v: string, r: any) => v || (r.log_type === "fail" ? (r.uuid || "-") : `#${r.user_id}`) },
+    {
+      title: t("logs.source"), dataIndex: "client", width: 110,
+      render: (v: string) => {
+        const m: Record<string, [string, string]> = {
+          "web-console": ["网页控制台", "blue"], webadmin: ["网页管理", "geekblue"],
+          webclient: ["网页连接", "cyan"], app: ["客户端", "green"],
+        };
+        const [label, color] = m[v] || [v || "-", "default"];
+        return <Tag color={color}>{label}</Tag>;
+      },
+    },
+    { title: t("logs.deviceId"), dataIndex: "device_id", width: 110, render: (v: string) => v || <span style={{ color: "#999" }}>-</span> },
+    {
+      title: "UUID", dataIndex: "uuid", width: 150, ellipsis: true,
+      render: (v: string) => {
+        if (!v) return <span style={{ color: "#999" }}>-</span>;
+        let s = v;
+        try { const d = atob(v); if (d && /^[0-9a-f][0-9a-f-]{28,}$/i.test(d)) s = d; } catch {}
+        return <span title={v}>{s}</span>;
+      },
+    },
+    { title: t("logs.ip"), dataIndex: "ip", sorter: __S("ip"), width: 130 },
+    {
+      title: t("logs.type"), dataIndex: "log_type", width: 100,
+      render: (v: string) => v === "fail" ? <Tag color="red">登录失败</Tag> : v === "account" ? "账号登录" : v === "oauth" ? "OAuth" : v || "-",
+    },
+    { title: t("common.platform"), dataIndex: "platform", width: 100, render: (v: string) => ({ windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iPhone/iPad", web: "Web 浏览器", unknown: "未知" } as any)[v] || v || "-" },
+    { title: t("common.time"), dataIndex: "created_at", sorter: __S("created_at"), width: 160, render: (v: string) => v?.replace("T", " ").slice(0, 19) },
+    {
+      title: t("common.actions"), width: 80,
+      render: (_: any, r: any) => (
+        <Popconfirm title={t("common.deleteConfirm")} onConfirm={async () => {
+          try { await api.loginLogDelete(r.id); message.success(t("common.deleted")); load(tab); }
+          catch (e: any) { message.error(e.message); }
+        }}>
+          <Button size="small" danger>{t("common.delete")}</Button>
+        </Popconfirm>
+      ),
+    },
   ];
 
   return (

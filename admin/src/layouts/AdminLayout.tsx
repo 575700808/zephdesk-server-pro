@@ -65,7 +65,7 @@ export default function AdminLayout() {
     { key: "/admin/users", icon: <TeamOutlined />, label: t("menu.users") },
     { key: "/admin/roles", icon: <TeamOutlined />, label: "角色管理" },
     { key: "/admin/branding", icon: <SettingOutlined />, label: "品牌设置" },
-    { key: "/admin/org", icon: <ApartmentOutlined />, label: "组织架构" },
+    // 组织架构菜单已下架（后端无业务消费，表结构保留）
     { key: "/admin/groups", icon: <ApartmentOutlined />, label: t("menu.groups") },
     { key: "/admin/address-books", icon: <BookOutlined />, label: t("menu.addressBooks") },
     { key: "/admin/strategies", icon: <ThunderboltOutlined />, label: t("menu.strategies") },

@@ -1,19 +1,26 @@
 import React, { useEffect, useState, useCallback } from "react";
 import {
-  Card, Table, Tag, Button, Space, Input, Breadcrumb, Typography, message, Popconfirm, Modal, Form, Select, Dropdown,
+  Card, Table, Tag, Button, Space, Input, Breadcrumb, Typography, message, Popconfirm, Modal, Form, Select, Dropdown, Drawer, Descriptions,
 } from "antd";
 import {
   PlusOutlined, ImportOutlined, DeleteOutlined, ReloadOutlined,
-  SettingOutlined, ColumnHeightOutlined, EyeInvisibleOutlined,
+  SettingOutlined, ColumnHeightOutlined,
 } from "@ant-design/icons";
 import { useNavigate, Link } from "@umijs/max";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
 
-const __S = (k: string) => (a: any, b: any) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""));
-const __N = (k: string) => (a: any, b: any) => (Number(a[k] || 0)) - (Number(b[k] || 0));
-const __B = (k: string) => (a: any, b: any) => (a[k] ? 1 : 0) - (b[k] ? 1 : 0);
 const { Title } = Typography;
+
+const fmtTime = (v: any) => {
+  const n = Number(v);
+  if (!n) return "-";
+  const d = new Date(n * 1000);
+  const p = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+const PENDING = "__pending__"; // 阶段 2：待客户端上报
 
 export default function Devices() {
   const { t } = useI18n();
@@ -23,12 +30,14 @@ export default function Devices() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [keyword, setKeyword] = useState("");
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [permOpen, setPermOpen] = useState(false);
   const [permPeer, setPermPeer] = useState<any>(null);
   const [permList, setPermList] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [abOpen, setAbOpen] = useState(false);
+  const [abPeer, setAbPeer] = useState<any>(null);
+  const [abUid, setAbUid] = useState<number | undefined>(undefined);
   const [groups, setGroups] = useState<any[]>([]);
   const [permTarget, setPermTarget] = useState<string>("");
   const [permLevel, setPermLevel] = useState<number>(1);
@@ -37,6 +46,9 @@ export default function Devices() {
   const [editOpen, setEditOpen] = useState(false);
   const [editPeer, setEditPeer] = useState<any>(null);
   const [editGroups, setEditGroups] = useState<any[]>([]);
+  const [dgMap, setDgMap] = useState<Record<number, string>>({});
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailPeer, setDetailPeer] = useState<any>(null);
   const [eform] = Form.useForm();
   const [form] = Form.useForm();
   const navigate = useNavigate();
@@ -54,7 +66,15 @@ export default function Devices() {
     }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    // 设备组名映射（组列显示组名而不是数字）
+    api.deviceGroups({ page: 1, page_size: 100 }).then((res: any) => {
+      const m: Record<number, string> = {};
+      (res.list || []).forEach((g: any) => { m[g.id] = g.name; });
+      setDgMap(m);
+    }).catch(() => {});
+  }, []);
 
   const openEdit = async (peer: any) => {
     setEditPeer(peer);
@@ -122,6 +142,49 @@ export default function Devices() {
     } catch (e: any) { message.error(e.message); }
   };
 
+  const openDetail = (peer: any) => {
+    setDetailPeer(peer);
+    setDetailOpen(true);
+  };
+
+  // 添加到地址簿：弹窗选择目标用户（默认当前登录者；users 列表为空时只能加自己）
+  const addToAb = async (peer: any) => {
+    setAbPeer(peer);
+    setAbUid(undefined);
+    try {
+      const me = await api.current();
+      setAbUid(me?.id ?? me?.user?.id ?? undefined);
+    } catch { /* 保持 undefined，确认时拦截 */ }
+    if (!users.length) {
+      try {
+        const us = await api.users({ page: 1, page_size: 100 });
+        setUsers(us.list || []);
+      } catch { /* 拿不到用户列表（非管理员）：只能加自己 */ }
+    }
+    setAbOpen(true);
+  };
+  const doAddAb = async () => {
+    if (!abPeer || abUid === undefined || abUid === null) return;
+    try {
+      const ab = await api.addressBooks({ page: 1, page_size: 5000 });
+      if ((ab.list || []).some((x: any) => String(x.id) === String(abPeer.id) && Number(x.user_id) === Number(abUid))) {
+        message.info(t("devices.abExists"));
+        return;
+      }
+      await api.abCreate({
+        id: abPeer.id,
+        username: abPeer.username || "",
+        hostname: abPeer.hostname || "",
+        alias: abPeer.alias || abPeer.hostname || "",
+        user_id: abUid,
+        collection_id: 0,
+      });
+      const un = (users.find((u: any) => Number(u.id) === Number(abUid)) || {}).username || "";
+      message.success(t("devices.abAdded") + (un ? ` · ${un}` : ""));
+      setAbOpen(false);
+    } catch (e: any) { message.error(e.message); }
+  };
+
   const filtered = data.filter((d) => {
     if (keyword && !(d.id || "").includes(keyword) && !(d.hostname || "").toLowerCase().includes(keyword.toLowerCase())) return false;
     return true;
@@ -129,57 +192,89 @@ export default function Devices() {
 
   const isOnline = (r: any) => !!(r.last_online_time && (Date.now() / 1000 - Number(r.last_online_time)) < 120);
 
+  // 行首状态方块（🟩 在线 / 🟥 离线）
+  const statusSq = (r: any) => (
+    <span
+      title={`${isOnline(r) ? t("common.online") : t("common.offline")} · ${t("devices.lastOnline")} ${fmtTime(r.last_online_time)}`}
+      style={{
+        display: "inline-block", width: 10, height: 10, borderRadius: 3,
+        background: isOnline(r) ? "#52c41a" : "#d9534f", marginRight: 8, verticalAlign: "-1px",
+      }}
+    />
+  );
+
+  // 待客户端上报（阶段 2）占位样式
+  const pend = () => <span style={{ color: "#bfbfbf" }}>{t("devices.pendingUpload")}</span>;
+
+  const sec = (title: string, rows: [string, any][]) => (
+    <div key={title} style={{ background: "#f8fafc", borderRadius: 8, padding: "10px 14px", marginBottom: 10 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "#33415c", marginBottom: 6 }}>{title}</div>
+      {rows.map(([k, v]) => (
+        <div key={k} style={{ display: "flex", padding: "3px 0", fontSize: 13.5, lineHeight: 1.5 }}>
+          <div style={{ width: 96, color: "#8a94a6", flexShrink: 0 }}>{k}</div>
+          <div style={{ flex: 1, wordBreak: "break-all" }}>{v}</div>
+        </div>
+      ))}
+    </div>
+  );
+
   const columns = [
     {
-      title: "ID",
-      dataIndex: "id",
-      sorter: (a: any, b: any) => String(a.id).localeCompare(String(b.id)),
-      render: (v: string) => <Space size={6}><span style={{ opacity: .5 }}>◉</span>{v}</Space>,
+      title: t("ab.hostname"),
+      dataIndex: "hostname",
+      width: 170,
+      sorter: (a: any, b: any) => String(a.hostname || "").localeCompare(String(b.hostname || "")),
+      render: (v: string, r: any) => (
+        <span style={{ fontWeight: 500 }} title={`${t("devices.lastOnline")} ${fmtTime(r.last_online_time)}`}>
+          {statusSq(r)}
+          {v || <span style={{ color: "#bfbfbf" }}>-</span>}
+        </span>
+      ),
     },
-    { title: t("devices.device"), dataIndex: "hostname", width: 150, sorter: (a: any, b: any) => String(a.hostname || "").localeCompare(String(b.hostname || "")) },
-    { title: t("devices.alias"), dataIndex: "alias", width: 130, sorter: (a: any, b: any) => String(a.alias || "").localeCompare(String(b.alias || "")) },
+    { title: t("devices.alias"), dataIndex: "alias", width: 120, sorter: (a: any, b: any) => String(a.alias || "").localeCompare(String(b.alias || "")), render: (v: string) => v || "-" },
     {
-      title: "OS",
-      key: "os",
-      dataIndex: "os",
-      sorter: (a: any, b: any) => String(a.os || "").localeCompare(String(b.os || "")),
+      title: t("access.user"),
+      dataIndex: "username",
       width: 110,
+      sorter: (a: any, b: any) => String(a.username || "").localeCompare(String(b.username || "")),
       render: (v: string) => v || "-",
+    },
+    {
+      title: t("access.deviceGroupId"),
+      dataIndex: "group_id",
+      width: 100,
+      sorter: (a: any, b: any) => (a.group_id || 0) - (b.group_id || 0),
+      render: (v: number) => (v ? <Tag color="blue">{dgMap[v] || `#${v}`}</Tag> : "-"),
     },
     {
       title: t("devices.version"),
       key: "version",
       dataIndex: "version",
       sorter: (a: any, b: any) => String(a.version || "").localeCompare(String(b.version || "")),
-      width: 90,
+      width: 80,
       render: (v: string) => v || "-",
     },
     {
-      title: t("devices.status"),
-      key: "online",
-      sorter: (a: any, b: any) => (isOnline(a) ? 1 : 0) - (isOnline(b) ? 1 : 0),
-      dataIndex: "online",
-      width: 90,
-      render: (_: any, r: any) => {
-        const online = isOnline(r);
-        return <Tag color={online ? "success" : "default"}>{online ? t("common.online") : t("common.offline")}</Tag>;
-      },
-    },
-    { title: t("devices.note"), key: "note", width: 100, dataIndex: "note", sorter: (a: any, b: any) => String(a.note || "").localeCompare(String(b.note || "")), render: (v: string) => v || "-" },
-    {
       title: t("common.actions"),
       key: "action",
-      width: 130,
+      width: 330,
       render: (_: any, r: any) => (
-        <Space size={8}>
-          <Link to="#" onClick={(e) => { e.preventDefault(); openPerm(r); }}>{t("access.perm")}</Link>
-          <a onClick={() => openEdit(r)}>{t("common.edit")}</a>
+        <Space size={6} wrap>
+          <Button size="small" style={{ background: "#52c41a", borderColor: "#52c41a", color: "#fff" }}
+            title={t("devices.connectTip")}
+            href={`rustdesk://connection/new/${r.id}`} target="_blank">{t("devices.connect")}</Button>
+          <Button size="small" type="primary" title={t("devices.webClientTip")}
+            href={`/console/web/?peer=${r.id}`} target="_blank">{t("devices.webClient")}</Button>
+          <Button size="small" type="primary" ghost onClick={() => addToAb(r)}>{t("devices.addToAb")}</Button>
+          <Button size="small" onClick={() => openDetail(r)}>{t("devices.detail")}</Button>
+          <Button size="small" onClick={() => openEdit(r)}>{t("common.edit")}</Button>
+          <Button size="small" onClick={() => openPerm(r)}>{t("access.perm")}</Button>
           <Popconfirm title={t("common.deleteConfirm")} onConfirm={async () => {
             await api.peerDelete(r.row_id);
             message.success(t("common.deleted"));
             load();
           }}>
-            <Link to="#" style={{ color: "#ff4d4f" }}>{t("common.delete")}</Link>
+            <Button size="small" danger>{t("common.delete")}</Button>
           </Popconfirm>
         </Space>
       ),
@@ -187,12 +282,82 @@ export default function Devices() {
   ];
 
   const colOpts = [
-    { key: "os", label: "OS" },
+    { key: "alias", label: t("devices.alias") },
+    { key: "username", label: t("access.user") },
+    { key: "group_id", label: t("access.deviceGroupId") },
     { key: "version", label: t("devices.version") },
-    { key: "online", label: t("devices.status") },
-    { key: "note", label: t("devices.note") },
   ];
-  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.includes(String(c.key)));
+  const visibleColumns = columns.filter((c: any) => !c.dataIndex || !hiddenCols.includes(String(c.dataIndex)) || String(c.dataIndex) === "hostname");
+
+  // 详情抽屉
+  const d = detailPeer;
+  const detailBody = d ? (() => {
+    // 安卓模板：硬件段只显示处理器/内存（无主板/硬盘/显卡/网卡组；MAC/网卡IP/网关 在系统段照常显示）
+    const isAndroid = (d.os || "").toLowerCase().includes("android");
+    // 网卡列表解析：[{name, model, ip, mac, gateway}]
+    let nicsArr: any[] = [];
+    let macAddr = d.mac || "";
+    let nicName = "";
+    try {
+      const arr = JSON.parse(d.nics || "[]");
+      if (Array.isArray(arr) && arr.length) {
+        nicsArr = arr;
+        macAddr = arr[0]?.mac || d.mac || "";
+        nicName = arr[0]?.name || "";
+      }
+    } catch (e) {}
+    // 兼容旧客户端：mac 字段为 "接口名=MAC" 形式
+    if (!nicName && macAddr.includes("=")) {
+      const i = macAddr.indexOf("=");
+      nicName = macAddr.slice(0, i);
+      macAddr = macAddr.slice(i + 1);
+    }
+    // 每张网卡一组：型号 / 网卡IP(带掩码) / 网关 / MAC；多网卡时标签带序号
+    let nicRows: [string, any][] = [];
+    nicsArr.forEach((n: any, i: number) => {
+      const multi = nicsArr.length > 1;
+      const tag = multi ? ` ${i + 1}` : "";
+      nicRows.push([`网卡${tag}`, n.model || "-"]);
+      nicRows.push([`网卡IP${tag}`, n.ip || "-"]);
+      nicRows.push([`网关${tag}`, n.gateway || "-"]);
+      nicRows.push([`MAC${tag}`, n.mac || "-"]);
+    });
+    if (!nicRows.length) {
+      nicRows = [["网卡", nicName || pend()]];
+    }
+    const macRows: [string, any][] = macAddr
+      ? macAddr.split(",").map((m: string) => ["MAC 地址", m.trim()])
+      : [["MAC 地址", pend()]];
+    return (
+      <div>
+        {sec(t("devices.secSys"), [
+          [t("common.id"), <span key="id" style={{ fontFamily: "Consolas, monospace" }}>{d.id}</span>],
+          [t("ab.hostname"), d.hostname || "-"],
+          [t("devices.alias"), d.alias || "-"],
+          [t("devices.os"), d.os || "-"],
+          [t("devices.version"), d.version || "-"],
+          ["UUID", <span key="u" style={{ fontFamily: "Consolas, monospace", wordBreak: "break-all" }}>{d.uuid || "-"}</span>],
+          ...macRows,
+          ["网卡IP", nicsArr[0]?.ip || (nicsArr.length ? "-" : pend())],
+          ["网关", nicsArr[0]?.gateway || (nicsArr.length ? "-" : pend())],
+          [t("devices.lastLoginIp"), d.last_online_ip || "-"],
+          [t("devices.lastOnline"), fmtTime(d.last_online_time)],
+          [t("devices.curStatus"), isOnline(d) ? "🟩 " + t("common.online") : "🟥 " + t("common.offline")],
+        ])}
+        {sec(t("devices.secHw"), [
+          [t("devices.cpu"), d.cpu || pend()],
+          [t("devices.memory"), d.memory || pend()],
+          ...((isAndroid ? [] : [
+            ["主板", d.board || pend()],
+            ["主硬盘", d.disks || pend()],
+            ["显卡", d.gpu || pend()],
+            ...nicRows,
+          ]) as [string, any][]),
+        ])}
+      </div>
+    );
+  })() : null;
+
   return (
     <div>
       <Breadcrumb items={[{ title: t("menu.devices") }]} />
@@ -206,8 +371,8 @@ export default function Devices() {
               onChange={(e) => setKeyword(e.target.value)} allowClear />
           </Space>
           <Space>
-            <Button onClick={() => { setKeyword(""); load(1, pageSize); }}>{t("common.reset")}</Button>
-            <Button type="primary" onClick={() => load(1, pageSize)}>{t("common.search")}</Button>
+            <Button onClick={() => { setKeyword(""); load(); }}>{t("common.reset")}</Button>
+            <Button type="primary" onClick={() => load()}>{t("common.search")}</Button>
           </Space>
         </Space>
       </Card>
@@ -259,6 +424,17 @@ export default function Devices() {
         />
       </Card>
 
+      {/* 详情抽屉 */}
+      <Drawer
+        title={(detailPeer?.alias || detailPeer?.hostname || detailPeer?.id || "") + (detailPeer?.id ? ` · ${detailPeer.id}` : "")}
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        width={420}
+      >
+        <div style={{ color: "#8a94a6", fontSize: 12.5, marginBottom: 12 }}>{t("devices.detailSub")}</div>
+        {detailBody}
+      </Drawer>
+
       <Modal title={t("devices.add")} open={modalOpen} onCancel={() => setModalOpen(false)}
         onOk={async () => {
           try {
@@ -267,7 +443,7 @@ export default function Devices() {
             message.success(t("devices.addSuccess"));
             setModalOpen(false);
             form.resetFields();
-            load(1, pageSize);
+            load();
           } catch (e: any) { message.error(e.message); }
         }}>
         <Form form={form} layout="vertical">
@@ -277,6 +453,7 @@ export default function Devices() {
           <Form.Item name="os" label={t("devices.os")}><Input /></Form.Item>
         </Form>
       </Modal>
+
       <Modal
         title={`${t("access.permTitle")} - ${permPeer?.id || ""}`}
         open={permOpen}
@@ -331,10 +508,30 @@ export default function Devices() {
       </Modal>
 
       <Modal
+        title={`${t("devices.addToAb")} - ${abPeer?.id || ""}`}
+        open={abOpen}
+        onCancel={() => setAbOpen(false)}
+        onOk={doAddAb}
+        okText={t("common.confirm")}
+        width={420}
+      >
+        <Typography.Text type="secondary" style={{ display: "block", marginBottom: 8 }}>{t("devices.abTarget")}</Typography.Text>
+        <Select
+          style={{ width: "100%" }}
+          value={abUid}
+          onChange={(v: any) => setAbUid(v)}
+          options={(users.length
+            ? users.map((u: any) => ({ value: u.id, label: u.username }))
+            : (abUid !== undefined ? [{ value: abUid, label: t("devices.abMe") }] : []))}
+        />
+      </Modal>
+
+      <Modal
         title={`${t("common.edit")} - ${editPeer?.id || ""}`}
         open={editOpen}
         onCancel={() => setEditOpen(false)}
         onOk={onEditSubmit}
+        width={480}
       >
         <Form form={eform} layout="vertical">
           <Form.Item name="alias" label={t("devices.alias")}>
@@ -347,6 +544,19 @@ export default function Devices() {
             <Select allowClear placeholder={t("access.deviceGroupId")} options={editGroups.map((g: any) => ({ value: g.id, label: g.name }))} />
           </Form.Item>
         </Form>
+        {editPeer && (
+          <div style={{ marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "#98a2b3", marginBottom: 6 }}>— {t("devices.reportedReadOnly")} —</div>
+            <Descriptions size="small" column={1} bordered>
+              <Descriptions.Item label={t("common.id")}>{editPeer.id}</Descriptions.Item>
+              <Descriptions.Item label={t("ab.hostname")}>{editPeer.hostname || "-"}</Descriptions.Item>
+              <Descriptions.Item label={t("devices.os")}>{editPeer.os || "-"}</Descriptions.Item>
+              <Descriptions.Item label={t("devices.version")}>{editPeer.version || "-"}</Descriptions.Item>
+              <Descriptions.Item label="UUID" ><span style={{ fontFamily: "Consolas, monospace", wordBreak: "break-all" }}>{editPeer.uuid || "-"}</span></Descriptions.Item>
+              <Descriptions.Item label={t("devices.lastLoginIp")}>{editPeer.last_online_ip || "-"}</Descriptions.Item>
+            </Descriptions>
+          </div>
+        )}
       </Modal>
     </div>
   );

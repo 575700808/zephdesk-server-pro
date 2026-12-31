@@ -169,6 +169,7 @@ export const api = {
   auditFileDelete: (id: number) => request("/api/admin/audit_file/delete", { method: "POST", body: { id } }),
   loginLogs: (p: any = {}) => request(`/api/admin/login_log/list?${qs(p)}`),
   userTokens: (p: any = {}) => request(`/api/admin/user_token/list?${qs(p)}`),
+  loginLogDelete: (id: number) => request("/api/admin/login_log/delete", { method: "POST", body: { id } }),
   shareRecords: (p: any = {}) => request(`/api/admin/share_record/list?${qs(p)}`),
 
   // ---- 配置 ----

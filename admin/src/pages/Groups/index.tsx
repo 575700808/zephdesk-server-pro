@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { Card, Table, Tag, Button, Space, message, Popconfirm, Modal, Form, Input, Segmented } from "antd";
+import { Card, Table, Tag, Button, Space, message, Popconfirm, Modal, Form, Input, Segmented, Select } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { api } from "@/services/api";
 import { useI18n } from "@/i18n";
@@ -73,7 +73,7 @@ export default function Groups() {
       <Modal title={editing ? t("common.edit") : t("common.add")} open={open} onCancel={() => setOpen(false)} onOk={submit}>
         <Form form={form} layout="vertical">
           <Form.Item name="name" label={t("common.name")} rules={[{ required: true }]}><Input /></Form.Item>
-          {mode === "user" && <Form.Item name="type" label={t("common.type")} initialValue={1}><Input /></Form.Item>}
+          {mode === "user" && <Form.Item name="type" label={t("common.type")} initialValue={1}><Select options={[{ value: 1, label: t("groups.default") }, { value: 2, label: t("groups.shared") }]} /></Form.Item>}
         </Form>
       </Modal>
     </div>
