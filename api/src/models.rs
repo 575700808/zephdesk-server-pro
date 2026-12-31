@@ -38,6 +38,10 @@ pub struct Peer {
     pub last_online_ip: String,
     pub group_id: i64,
     pub alias: String,
+    pub mac: String,
+    pub board: String,
+    pub disks: String,
+    pub gpu: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
