@@ -1128,7 +1128,15 @@ fn json_val_to_string(v: &serde_json::Value) -> String {
     }
 }
 
-async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Json<Value> {
+async fn sysinfo(State(st): State<AppState>, headers: HeaderMap, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, Json(req): Json<SysInfoReq>) -> Json<Value> {
+    // 心跳来源 IP：反代优先（X-Forwarded-For / X-Real-IP），否则直连 socket 对端
+    let online_ip = headers.get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|v| v.to_string()))
+        .unwrap_or_else(|| peer.ip().to_string());
     if req.uuid.is_empty() || req.id.is_empty() {
         return Json(json!({}));
     }
@@ -1140,7 +1148,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .flatten();
     if exists.is_some() {
         let _ = sqlx::query(
-            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12, nics=$13, updated_at=now() WHERE id=$14",
+            "UPDATE peers SET cpu=$1, hostname=$2, memory=$3, os=$4, username=$5, version=$6, uuid=$7, last_online_time=$8, mac=$9, board=$10, disks=$11, gpu=$12, nics=$13, last_online_ip=$14, updated_at=now() WHERE id=$15",
         )
         .bind(&req.cpu)
         .bind(&req.hostname)
@@ -1155,12 +1163,13 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.disks)
         .bind(&req.gpu)
         .bind(json_val_to_string(&req.nics))
+        .bind(&online_ip)
         .bind(&req.id)
         .execute(&st.pool)
         .await;
     } else {
         let _ = sqlx::query(
-            "INSERT INTO peers (id, cpu, hostname, memory, os, username, uuid, version, last_online_time, mac, board, disks, gpu, nics) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+            "INSERT INTO peers (id, cpu, hostname, memory, os, username, uuid, version, last_online_time, mac, board, disks, gpu, nics, last_online_ip) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
         )
         .bind(&req.id)
         .bind(&req.cpu)
@@ -1176,6 +1185,7 @@ async fn sysinfo(State(st): State<AppState>, Json(req): Json<SysInfoReq>) -> Jso
         .bind(&req.disks)
         .bind(&req.gpu)
         .bind(json_val_to_string(&req.nics))
+        .bind(&online_ip)
         .execute(&st.pool)
         .await;
     }
