@@ -42,6 +42,7 @@ pub struct Peer {
     pub board: String,
     pub disks: String,
     pub gpu: String,
+    pub nics: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
