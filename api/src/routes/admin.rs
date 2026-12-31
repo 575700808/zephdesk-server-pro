@@ -724,6 +724,8 @@ pub struct AbAdminInput {
     #[serde(default)]
     pub alias: String,
     #[serde(default)]
+    pub tags: String,
+    #[serde(default)]
     pub user_id: i64,
     #[serde(default)]
     pub collection_id: i64,
@@ -731,16 +733,16 @@ pub struct AbAdminInput {
 
 async fn ab_create(State(st): State<AppState>, Json(f): Json<AbAdminInput>) -> AResult {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO address_books (id, username, hostname, alias, user_id, collection_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING row_id",
+        "INSERT INTO address_books (id, username, hostname, alias, tags, user_id, collection_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING row_id",
     )
-    .bind(&f.id).bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(f.user_id).bind(f.collection_id)
+    .bind(&f.id).bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(&f.tags).bind(f.user_id).bind(f.collection_id)
     .fetch_one(&st.pool).await?;
     Ok(ok(json!({"row_id": id})))
 }
 
 async fn ab_update(State(st): State<AppState>, Json(f): Json<AbAdminInput>) -> AResult {
-    sqlx::query("UPDATE address_books SET username=$1, hostname=$2, alias=$3, user_id=$4, updated_at=now() WHERE row_id=$5")
-        .bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(f.user_id).bind(f.row_id).execute(&st.pool).await?;
+    sqlx::query("UPDATE address_books SET username=$1, hostname=$2, alias=$3, tags=$4, user_id=$5, updated_at=now() WHERE row_id=$6")
+        .bind(&f.username).bind(&f.hostname).bind(&f.alias).bind(&f.tags).bind(f.user_id).bind(f.row_id).execute(&st.pool).await?;
     Ok(ok("success"))
 }
 
@@ -770,11 +772,18 @@ async fn audit_conn_list(State(st): State<AppState>, Query(q): Query<HashMap<Str
     .fetch_one(&st.pool)
     .await?;
 
-    let rows = sqlx::query_as::<_, AuditConn>(
-        "SELECT * FROM audit_conns
-         WHERE ($1::bool = false OR risk_level = $2)
-           AND ($3::bool = false OR peer_id ILIKE $4 OR from_peer ILIKE $4 OR from_name ILIKE $4 OR remark ILIKE $4)
-         ORDER BY id DESC LIMIT $5 OFFSET $6",
+    let rows = sqlx::query(
+        "SELECT a.*,
+                p1.hostname AS peer_hostname, COALESCE(NULLIF(p1.alias, ''), p1.hostname) AS peer_alias, pu.username AS peer_owner,
+                p2.hostname AS from_hostname, COALESCE(NULLIF(p2.alias, ''), p2.hostname) AS from_alias, fu.username AS from_owner
+         FROM audit_conns a
+         LEFT JOIN peers p1 ON p1.id = a.peer_id
+         LEFT JOIN users pu ON pu.id = p1.user_id
+         LEFT JOIN peers p2 ON p2.id = a.from_peer
+         LEFT JOIN users fu ON fu.id = p2.user_id
+         WHERE ($1::bool = false OR a.risk_level = $2)
+           AND ($3::bool = false OR a.peer_id ILIKE $4 OR a.from_peer ILIKE $4 OR a.from_name ILIKE $4 OR a.remark ILIKE $4)
+         ORDER BY a.id DESC LIMIT $5 OFFSET $6",
     )
     .bind(has_risk)
     .bind(risk as i16)
@@ -784,7 +793,30 @@ async fn audit_conn_list(State(st): State<AppState>, Query(q): Query<HashMap<Str
     .bind((p - 1) * s)
     .fetch_all(&st.pool)
     .await?;
-    Ok(ok(page(rows, total, p, s)))
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "action": r.get::<String, _>("action"),
+        "conn_id": r.get::<i64, _>("conn_id"),
+        "peer_id": r.get::<String, _>("peer_id"),
+        "from_peer": r.get::<String, _>("from_peer"),
+        "from_name": r.get::<String, _>("from_name"),
+        "ip": r.get::<String, _>("ip"),
+        "session_id": r.get::<String, _>("session_id"),
+        "type": r.get::<i32, _>("type"),
+        "uuid": r.get::<String, _>("uuid"),
+        "close_time": r.get::<i64, _>("close_time"),
+        "risk_level": r.get::<i16, _>("risk_level"),
+        "risk_reason": r.get::<String, _>("risk_reason"),
+        "remark": r.get::<String, _>("remark"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "peer_hostname": r.get::<Option<String>, _>("peer_hostname").unwrap_or_default(),
+        "peer_alias": r.get::<Option<String>, _>("peer_alias").unwrap_or_default(),
+        "peer_owner": r.get::<Option<String>, _>("peer_owner").unwrap_or_default(),
+        "from_hostname": r.get::<Option<String>, _>("from_hostname").unwrap_or_default(),
+        "from_alias": r.get::<Option<String>, _>("from_alias").unwrap_or_default(),
+        "from_owner": r.get::<Option<String>, _>("from_owner").unwrap_or_default(),
+    })).collect();
+    Ok(ok(page(list, total, p, s)))
 }
 
 async fn audit_conn_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {

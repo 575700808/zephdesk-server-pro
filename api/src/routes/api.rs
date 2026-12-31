@@ -420,7 +420,8 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
         let id: String = r.get("id");
         online_map.insert(id.clone(), true);
         let os: String = r.get("os");
-        let family = os.split(" / ").next().unwrap_or("").to_string();
+        // 存完整 os（如 "ubuntu / Linux 26.04"）：platform 判定用包含匹配，覆盖各 Linux 发行版名
+        let family = os;
         let hostname: String = r.get("hostname");
         let uname: String = r.get("username");
         let mac: String = r.get("mac");
@@ -439,14 +440,21 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
         } else {
             r.platform.clone().to_lowercase()
         };
-        let platform_val = match fam.as_str() {
-            "macos" | "mac" | "mac os" => "Mac OS".to_string(),
-            "linux" => "Linux".to_string(),
-            "android" => "Android".to_string(),
-            _ => "Windows".to_string(),
+        // r.platform 非空 = 客户端上报标准值（linux/windows/macos/android）；
+        // 空 = peers.os 完整串（"ubuntu / Linux 26.04"），发行版名千差万别，用包含匹配
+        let platform_val = if fam.contains("android") {
+            "Android".to_string()
+        } else if fam.contains("linux") {
+            "Linux".to_string()
+        } else if fam.contains("mac") {
+            "Mac OS".to_string()
+        } else {
+            "Windows".to_string()
         };
         json!({
             "id": r.id,
+            "row_id": r.row_id,
+            "user_id": r.user_id,
             "hash": r.hash,
             "password": r.password,
             "username": if r.username.is_empty() { info_map.get(&r.id).map(|x| x.2.clone()).unwrap_or_default() } else { r.username.clone() },
@@ -1234,6 +1242,33 @@ pub struct AuditConnReq {
 }
 
 async fn audit_conn(State(st): State<AppState>, Json(req): Json<AuditConnReq>) -> Json<Value> {
+    // close 动作：按 session_id 找最近一条未关闭记录，补 close_time（由 audit-agent 从 hbbs 日志解析转发）
+    if req.action == "close" && !req.session_id.is_empty() {
+        let _ = sqlx::query(
+            "UPDATE audit_conns SET close_time = $1, updated_at = now() WHERE session_id = $2 AND close_time = 0",
+        )
+        .bind(req.close_time)
+        .bind(&req.session_id)
+        .execute(&st.pool)
+        .await
+        .ok();
+        return ok(json!("closed"));
+    }
+    // 主控设备 ID 缺失时按来源 IP 反查（peers.last_online_ip，内网 IP 唯一时精确）
+    let mut req = req;
+    if req.from_peer.is_empty() && !req.ip.is_empty() {
+        if let Some(fp) = sqlx::query_scalar::<_, String>(
+            "SELECT id FROM peers WHERE last_online_ip = $1 LIMIT 1",
+        )
+        .bind(&req.ip)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        {
+            req.from_peer = fp;
+        }
+    }
     // 先按风险规则评估（只对「新建连接」动作评估：action=connect / 空）
     let (mut risk_level, mut risk_reason) = assess_risk(&st, &req).await;
 
