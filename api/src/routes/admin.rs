@@ -778,8 +778,10 @@ async fn audit_conn_list(State(st): State<AppState>, Query(q): Query<HashMap<Str
 
     let rows = sqlx::query(
         "SELECT a.*,
-                p1.hostname AS peer_hostname, COALESCE(NULLIF(p1.alias, ''), p1.hostname) AS peer_alias, pu.username AS peer_owner,
-                p2.hostname AS from_hostname, COALESCE(NULLIF(p2.alias, ''), p2.hostname) AS from_alias, fu.username AS from_owner
+                p1.hostname AS peer_hostname, COALESCE(NULLIF(p1.alias, ''), p1.hostname) AS peer_alias,
+                COALESCE(pu.username, (SELECT u2.username FROM peer_permissions pp2 JOIN users u2 ON u2.id = pp2.user_id WHERE pp2.peer_id::text = p1.id::text AND pp2.permission > 0 ORDER BY pp2.permission DESC, pp2.user_id LIMIT 1)) AS peer_owner,
+                p2.hostname AS from_hostname, COALESCE(NULLIF(p2.alias, ''), p2.hostname) AS from_alias,
+                COALESCE(fu.username, (SELECT u3.username FROM peer_permissions pp3 JOIN users u3 ON u3.id = pp3.user_id WHERE pp3.peer_id::text = p2.id::text AND pp3.permission > 0 ORDER BY pp3.permission DESC, pp3.user_id LIMIT 1)) AS from_owner
          FROM audit_conns a
          LEFT JOIN peers p1 ON p1.id = a.peer_id
          LEFT JOIN users pu ON pu.id = p1.user_id

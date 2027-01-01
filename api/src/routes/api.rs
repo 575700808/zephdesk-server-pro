@@ -1599,7 +1599,30 @@ async fn audit_conn(State(st): State<AppState>, Json(req): Json<AuditConnReq>) -
             req.from_peer = fp;
         }
     }
-    // 先按风险规则评估（只对「新建连接」动作评估：action=connect / 空）
+    // 主控用户名补齐：from_peer -> peers.user_id -> users.username（agent 不认识用户，API 落库时补全）
+    // 兜底：peers.user_id=0（无归属用户）时按 peer_permissions 最高授权用户取
+    if req.from_name.is_empty() && !req.from_peer.is_empty() {
+        if let Some(n) = sqlx::query_scalar::<_, String>(
+            "SELECT u.username FROM peers p \
+             LEFT JOIN peer_permissions pp ON pp.peer_id::text = p.id::text \
+             LEFT JOIN users u ON u.id = COALESCE(NULLIF(p.user_id, 0), pp.user_id) \
+             WHERE p.id::text = $1 AND u.id IS NOT NULL \
+             ORDER BY (p.user_id > 0) DESC, pp.permission DESC NULLS LAST, pp.user_id LIMIT 1",
+        )
+        .bind(&req.from_peer)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten()
+        {
+            req.from_name = n;
+        }
+    }
+    // 会话号补齐：p2p 直连（punch）没有 relay UUID，合成稳定会话号（console 会话列可见、可检索）
+    if req.session_id.is_empty() {
+        let key = if req.peer_id.is_empty() { req.from_peer.clone() } else { req.peer_id.clone() };
+        req.session_id = format!("p2p-{}-{}", key, chrono::Utc::now().timestamp());
+    }    // 先按风险规则评估（只对「新建连接」动作评估：action=connect / 空）
     let (mut risk_level, mut risk_reason) = assess_risk(&st, &req).await;
 
     // 访问控制判定：按「主控设备归属用户」查权限；无权限 → 拒绝并标风险
