@@ -1727,12 +1727,35 @@ pub struct AuditFileReq {
     pub info: String,
     #[serde(default)]
     pub is_file: bool,
+    // 客户端 body 顶层字段（RustDesk 协议全量）——落库时 merge 进 info JSON
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub uuid: String,
+    #[serde(default)]
+    pub peer_id: String,
+    #[serde(default)]
+    pub conn_id: i64,
+    #[serde(default, rename = "type")]
+    pub typ: i32,
+    #[serde(default)]
+    pub path: String,
 }
 
 async fn audit_file(State(st): State<AppState>, Json(req): Json<AuditFileReq>) -> Json<Value> {
+    // info JSON merge 顶层字段（info 内已有同名键时以 info 为准）
+    let mut info_v: serde_json::Value = serde_json::from_str(&req.info).unwrap_or(serde_json::json!({}));
+    if let Some(obj) = info_v.as_object_mut() {
+        if !req.id.is_empty() { obj.entry("id").or_insert(json!(req.id)); }
+        if !req.uuid.is_empty() { obj.entry("uuid").or_insert(json!(req.uuid)); }
+        if !req.peer_id.is_empty() { obj.entry("peer_id").or_insert(json!(req.peer_id)); }
+        if req.conn_id > 0 { obj.entry("conn_id").or_insert(json!(req.conn_id)); }
+        if req.typ >= 0 { obj.entry("type").or_insert(json!(req.typ)); }
+        if !req.path.is_empty() { obj.entry("path").or_insert(json!(req.path)); }
+    }
     let _ = sqlx::query("INSERT INTO audit_files (from_peer, info, is_file) VALUES ($1,$2,$3)")
         .bind(&req.from_peer)
-        .bind(&req.info)
+        .bind(info_v.to_string())
         .bind(req.is_file)
         .execute(&st.pool)
         .await;
