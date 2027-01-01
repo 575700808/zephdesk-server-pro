@@ -56,9 +56,14 @@ async fn current_user(st: &AppState, headers: &HeaderMap) -> Result<User, AppErr
 
 async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult {
     let u = current_user(&st, &headers).await?;
+    // is_admin 派生桥（与 console 登录一致）：super_admin / devices.edit 权限位 → true
+    // OIDC 回调分流与「返回控制台」按钮都依赖此字段
+    let p = crate::perm::perms_of(&st, &u).await;
+    let derived = p.get("super_admin").and_then(|v| v.as_bool()).unwrap_or(false)
+        || p.get("devices.edit").and_then(|v| v.as_bool()).unwrap_or(false);
     Ok(ok(json!({
         "id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
-        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status,
+        "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin || derived, "status": u.status,
         "role_id": u.role_id, "company_id": u.company_id,
         "department_id": u.department_id,
         "is_sso": u.password.is_empty(),
