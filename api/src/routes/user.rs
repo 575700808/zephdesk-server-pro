@@ -61,11 +61,23 @@ async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult
     let p = crate::perm::perms_of(&st, &u).await;
     let derived = p.get("super_admin").and_then(|v| v.as_bool()).unwrap_or(false)
         || p.get("devices.edit").and_then(|v| v.as_bool()).unwrap_or(false);
+    // 角色名/分组名（用户中心展示用；无对应行时空串）
+    let role_name: String = if u.role_id > 0 {
+        sqlx::query_scalar("SELECT name FROM roles WHERE id = $1")
+            .bind(u.role_id).fetch_optional(&st.pool).await
+            .ok().flatten().unwrap_or_default()
+    } else { String::new() };
+    let group_name: String = if u.group_id > 0 {
+        sqlx::query_scalar("SELECT name FROM groups WHERE id = $1")
+            .bind(u.group_id).fetch_optional(&st.pool).await
+            .ok().flatten().unwrap_or_default()
+    } else { String::new() };
     Ok(ok(json!({
         "id": u.id, "username": u.username, "email": u.email, "nickname": u.nickname,
         "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin || derived, "status": u.status,
         "role_id": u.role_id, "company_id": u.company_id,
         "department_id": u.department_id,
+        "role_name": role_name, "group_name": group_name,
         "is_sso": u.password.is_empty(),
     })))
 }
