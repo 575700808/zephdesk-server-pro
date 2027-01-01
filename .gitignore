@@ -14,3 +14,4 @@ admin/src/.umi-production/
 *.log
 .DS_Store
 admin/src/.umi-production/
+src.bak.d1-0101/
