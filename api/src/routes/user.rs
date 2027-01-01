@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/devices", get(my_devices))
         .route("/address_books", get(my_ab))
         .route("/change_cur_pwd", post(change_cur_pwd))
+        .route("/profile", post(update_profile))
         .route("/permissions", get(my_perms))
 }
 
@@ -60,6 +61,7 @@ async fn user_current(State(st): State<AppState>, headers: HeaderMap) -> AResult
         "avatar": u.avatar, "group_id": u.group_id, "is_admin": u.is_admin, "status": u.status,
         "role_id": u.role_id, "company_id": u.company_id,
         "department_id": u.department_id,
+        "is_sso": u.password.is_empty(),
     })))
 }
 
@@ -111,6 +113,10 @@ pub struct PwdForm {
 
 async fn change_cur_pwd(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<PwdForm>) -> AResult {
     let u = current_user(&st, &headers).await?;
+    // OIDC 用户密码由 IdP 管理，本地改密拒绝
+    if u.password.is_empty() {
+        return Err(AppError::forbidden("OidcUserNoPassword"));
+    }
     let (old_ok, _) = crate::pwd::verify(&u.password, &f.old_password);
     if !old_ok {
         return Err(AppError::bad("OldPasswordError"));
@@ -121,4 +127,24 @@ async fn change_cur_pwd(State(st): State<AppState>, headers: HeaderMap, Json(f):
     sqlx::query("UPDATE users SET password = $1, must_change_pwd = FALSE, updated_at = now() WHERE id = $2")
         .bind(crate::pwd::hash(&f.new_password)).bind(u.id).execute(&st.pool).await?;
     Ok(ok("success"))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct ProfileForm {
+    #[serde(default)]
+    pub nickname: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+/// 用户中心：改自己的昵称/邮箱（OIDC 用户同样可改本地展示字段；密码除外）
+async fn update_profile(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<ProfileForm>) -> AResult {
+    let u = current_user(&st, &headers).await?;
+    if f.nickname.len() > 64 || f.email.len() > 128 {
+        return Err(AppError::bad("FieldTooLong"));
+    }
+    sqlx::query("UPDATE users SET nickname = $1, email = $2, updated_at = now() WHERE id = $3")
+        .bind(&f.nickname).bind(&f.email).bind(u.id)
+        .execute(&st.pool).await?;
+    Ok(ok(json!({"nickname": f.nickname, "email": f.email})))
 }

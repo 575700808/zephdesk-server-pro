@@ -63,6 +63,7 @@ const MIGRATIONS: &[&str] = &[
 /// 单独整文件执行（幂等：CREATE OR REPLACE + DROP TRIGGER IF EXISTS）
 const RAW_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/023_d_security_triggers.sql"),
+    include_str!("../migrations/024_audit_alert_actions.sql"),
 ];
 
 /// 把含 plpgsql $$...$$ 块的 SQL 文件拆成单语句：$$ 内的分号不切，

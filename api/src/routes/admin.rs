@@ -71,11 +71,11 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/ab_peers/trash", get(ab_trash_list))
         .route("/ab_peers/restore", post(ab_restore))
         .route("/audit_conn/list", get(audit_conn_list))
-        .route("/audit_conn/delete", post(audit_conn_delete))
+        // D 包审计防篡改：删除端点下线（触发器兜底）
+        .route("/audit_alert/ack", post(audit_alert_ack))
+        .route("/audit_alert/actions", get(audit_alert_actions))
         .route("/audit_file/list", get(audit_file_list))
-        .route("/audit_file/delete", post(audit_file_delete))
         .route("/login_log/list", get(login_log_list))
-        .route("/login_log/delete", post(login_log_delete))
         .route("/user_token/list", get(user_token_list))
         .route("/user_token/delete", post(user_token_delete))
         .route("/share_record/list", get(share_list))
@@ -821,26 +821,46 @@ async fn audit_conn_list(State(st): State<AppState>, Query(q): Query<HashMap<Str
         "from_hostname": r.get::<Option<String>, _>("from_hostname").unwrap_or_default(),
         "from_alias": r.get::<Option<String>, _>("from_alias").unwrap_or_default(),
         "from_owner": r.get::<Option<String>, _>("from_owner").unwrap_or_default(),
+        "duration": if r.get::<i64, _>("close_time") > 0 {
+            (r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").timestamp() - r.get::<i64, _>("close_time")).abs()
+        } else { 0i64 },
     })).collect();
     Ok(ok(page(list, total, p, s)))
 }
 
-async fn audit_conn_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
-    sqlx::query("DELETE FROM audit_conns WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok("success"))
+#[allow(dead_code)]
+async fn audit_conn_delete(State(_st): State<AppState>, Json(_f): Json<IdForm>) -> AResult {
+    Err(AppError::forbidden("AuditDeleteDisabled"))
 }
 
 async fn audit_file_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
     let (p, s) = pagination(&q);
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_files").fetch_one(&st.pool).await?;
-    let rows = sqlx::query_as::<_, AuditFile>("SELECT * FROM audit_files ORDER BY id DESC LIMIT $1 OFFSET $2")
-        .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
-    Ok(ok(page(rows, total, p, s)))
+    let rows = sqlx::query(
+        "SELECT f.*, p.hostname AS from_hostname, COALESCE(NULLIF(p.alias, ''), p.hostname) AS from_alias,
+                COALESCE(pu.username, (SELECT u2.username FROM peer_permissions pp JOIN users u2 ON u2.id = pp.user_id WHERE pp.peer_id::text = p.id::text AND pp.permission > 0 ORDER BY pp.permission DESC, pp.user_id LIMIT 1)) AS from_owner
+         FROM audit_files f
+         LEFT JOIN peers p ON p.id = f.from_peer
+         LEFT JOIN users pu ON pu.id = p.user_id
+         ORDER BY f.id DESC LIMIT $1 OFFSET $2",
+    )
+    .bind(s).bind((p - 1) * s).fetch_all(&st.pool).await?;
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "from_peer": r.get::<String, _>("from_peer"),
+        "info": r.get::<String, _>("info"),
+        "is_file": r.get::<bool, _>("is_file"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "from_hostname": r.get::<Option<String>, _>("from_hostname").unwrap_or_default(),
+        "from_alias": r.get::<Option<String>, _>("from_alias").unwrap_or_default(),
+        "from_owner": r.get::<Option<String>, _>("from_owner").unwrap_or_default(),
+    })).collect();
+    Ok(ok(page(list, total, p, s)))
 }
 
-async fn audit_file_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
-    sqlx::query("DELETE FROM audit_files WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok("success"))
+#[allow(dead_code)]
+async fn audit_file_delete(State(_st): State<AppState>, Json(_f): Json<IdForm>) -> AResult {
+    Err(AppError::forbidden("AuditDeleteDisabled"))
 }
 
 async fn login_log_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
@@ -889,9 +909,9 @@ async fn login_log_list(State(st): State<AppState>, Query(q): Query<HashMap<Stri
     Ok(ok(page(list, total, p, s)))
 }
 
-async fn login_log_delete(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResult {
-    sqlx::query("DELETE FROM login_logs WHERE id = $1").bind(f.id).execute(&st.pool).await?;
-    Ok(ok("success"))
+#[allow(dead_code)]
+async fn login_log_delete(State(_st): State<AppState>, Json(_f): Json<IdForm>) -> AResult {
+    Err(AppError::forbidden("AuditDeleteDisabled"))
 }
 
 async fn user_token_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
@@ -1855,6 +1875,55 @@ async fn ab_restore(State(st): State<AppState>, Json(f): Json<IdForm>) -> AResul
 }
 
 // ==================== 2FA (P4-1) ====================
+
+#[derive(Debug, serde::Deserialize)]
+pub struct AlertAckForm {
+    pub audit_conn_id: i64,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// 告警处置（独立记录表，审计闭环）：谁处置 / 何时 / 动作 / 备注
+async fn audit_alert_ack(State(st): State<AppState>, headers: HeaderMap, Json(f): Json<AlertAckForm>) -> AResult {
+    let u = require(&st, &headers).await?;
+    let action = if f.action.is_empty() { "ack".to_string() } else { f.action };
+    if !["ack", "reopen", "escalate"].contains(&action.as_str()) {
+        return Err(AppError::bad("InvalidAction"));
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM audit_conns WHERE id = $1")
+        .bind(f.audit_conn_id).fetch_optional(&st.pool).await?;
+    if exists.is_none() {
+        return Err(AppError::not_found("AuditConnNotFound"));
+    }
+    sqlx::query(
+        "INSERT INTO audit_alert_actions (audit_conn_id, action, note, operator_id, operator_name) VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(f.audit_conn_id).bind(&action).bind(&f.note).bind(u.id).bind(&u.username)
+    .execute(&st.pool).await?;
+    Ok(ok(json!({"audit_conn_id": f.audit_conn_id, "action": action})))
+}
+
+/// 处置历史（单条告警的时间线，审计可追溯）
+async fn audit_alert_actions(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> AResult {
+    let cid: i64 = q.get("audit_conn_id").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if cid <= 0 {
+        return Err(AppError::bad("audit_conn_id required"));
+    }
+    let rows = sqlx::query(
+        "SELECT id, action, note, operator_name, created_at FROM audit_alert_actions WHERE audit_conn_id = $1 ORDER BY id DESC LIMIT 50",
+    )
+    .bind(cid).fetch_all(&st.pool).await?;
+    let list: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<i64, _>("id"),
+        "action": r.get::<String, _>("action"),
+        "note": r.get::<String, _>("note"),
+        "operator_name": r.get::<String, _>("operator_name"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+    })).collect();
+    Ok(ok(json!({"list": list})))
+}
 
 async fn twofa_status(State(st): State<AppState>, headers: HeaderMap) -> AResult {
     let u = require(&st, &headers).await?;
