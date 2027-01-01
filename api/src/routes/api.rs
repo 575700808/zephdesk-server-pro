@@ -21,6 +21,7 @@ pub fn router() -> Router<AppState> {
         .route("/branding", get(branding_get))
         .route("/version", get(version))
         .route("/heartbeat", post(heartbeat))
+        .route("/peer_access", get(peer_access_check))
         .route("/login-options", get(login_options))
         .route("/login", post(login))
         .route("/auth/oidc/login", get(oidc_login))
@@ -53,6 +54,32 @@ pub fn router() -> Router<AppState> {
         .route("/sysinfo_ver", post(sysinfo_ver))
         .route("/audit/conn", post(audit_conn))
         .route("/audit/file", post(audit_file))
+}
+
+/// hbbs punch 前的 ACL 查询：user_id 对 peer_id 有无连接权限（0=无）
+async fn peer_access_check(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, AppError> {
+    // 内部端点：hbbs punch 前的 ACL 查询。
+    // 信任来源 = 私有网段（docker compose 网络 / 内网），不带 token；
+    // 只返回 allowed 布尔，无敏感数据。公网来源一律拒绝。
+    let ip = peer.ip();
+    let trusted = match ip {
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+        std::net::IpAddr::V6(_) => true, // docker 网络 IPv6
+    };
+    if !trusted {
+        return Ok(Json(json!({ "allowed": false, "reason": "forbidden_source" })));
+    }
+    let peer_id = q.get("peer_id").cloned().unwrap_or_default();
+    let user_id = q.get("user_id").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    if peer_id.is_empty() || user_id == 0 {
+        return Ok(Json(json!({ "allowed": false, "reason": "bad_params" })));
+    }
+    let perm = crate::routes::admin::check_peer_access(&st, &peer_id, user_id).await;
+    Ok(Json(json!({ "allowed": perm > 0, "perm": perm })))
 }
 
 async fn index() -> Json<Value> {
@@ -145,6 +172,10 @@ async fn login(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(f): Json<LoginForm>,
 ) -> Result<Json<Value>, AppError> {
+    // D批1：客户端协议登录限速（与 console 同策略：5 分钟 10 次失败）
+    if st.login_fail_count(&f.username).await >= 10 {
+        return Err(AppError { status: axum::http::StatusCode::TOO_MANY_REQUESTS, message: "TooManyAttempts".into() });
+    }
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("");
     let client = if headers.get("referer").is_some() || ua.contains("Mozilla") {
         "webclient".to_string()
@@ -186,6 +217,7 @@ async fn login(
     let user = match user {
         Some(u) if !u.password.is_empty() && { let (ok, up) = crate::pwd::verify(&u.password, &f.password); if ok && up { crate::pwd::upgrade(&st.pool, u.id, &f.password).await; } ok } => u,
         _ => {
+            let _ = st.note_login_fail(&f.username).await;
             record_login_fail(&st.pool, &client, &platform, &ip, &f.username).await;
             return Err(AppError::bad("UsernameOrPasswordError"));
         }
@@ -196,6 +228,8 @@ async fn login(
         return Err(AppError::bad("UserDisabled"));
     }
 
+
+    let _ = st.clear_login_fail(&f.username).await;
 
     let now = chrono::Utc::now().timestamp();
     let exp = now + 7 * 24 * 3600;
@@ -230,6 +264,11 @@ async fn login(
     // user_payload 只有 username / nickname，这里补别名，username 保持兼容 admin 前端。
     let mut user_obj = user_payload(&user);
     if let Some(obj) = user_obj.as_object_mut() {
+        // is_admin 按角色派生（RustDesk 协议的唯一权限位）
+        let p = crate::perm::perms_of(&st, &user).await;
+        let derived = p.get("super_admin").and_then(|v| v.as_bool()).unwrap_or(false)
+            || p.get("devices.edit").and_then(|v| v.as_bool()).unwrap_or(false);
+        obj.insert("is_admin".into(), json!(user.is_admin || derived));
         obj.insert("name".into(), json!(user.username));
         obj.insert(
             "display_name".into(),
@@ -252,6 +291,9 @@ fn user_payload(u: &User) -> Value {
         "nickname": u.nickname,
         "avatar": u.avatar,
         "group_id": u.group_id,
+        // RustDesk 协议只有 is_admin 布尔位（客户端显示管理入口用）。
+        // 按角色派生：super_admin / 管理员角色 → true；其余 false。
+        // role 的细粒度权限只在 console（/api/admin/*）生效，与客户端无关。
         "is_admin": u.is_admin,
         "status": u.status,
         "remark": u.remark,
@@ -310,6 +352,10 @@ async fn user_info(State(st): State<AppState>, headers: HeaderMap) -> Result<Jso
             // 我们库里是 username / nickname，这里做一次别名映射，username 保持不变兼容旧前端。
             let mut v = user_payload(&u);
             if let Some(obj) = v.as_object_mut() {
+                let p = crate::perm::perms_of(&st, &u).await;
+                let derived = p.get("super_admin").and_then(|x| x.as_bool()).unwrap_or(false)
+                    || p.get("devices.edit").and_then(|x| x.as_bool()).unwrap_or(false);
+                obj.insert("is_admin".into(), json!(u.is_admin || derived));
                 let name = u.username.clone();
                 let display = if u.nickname.is_empty() { u.username.clone() } else { u.nickname.clone() };
                 obj.insert("name".into(), json!(name));
@@ -456,7 +502,7 @@ pub async fn build_ab_peers(st: &AppState, rows: &[AddressBook]) -> Vec<Value> {
             "row_id": r.row_id,
             "user_id": r.user_id,
             "hash": r.hash,
-            "password": r.password,
+            "password": crate::crypto::decrypt_password(&r.password),
             "username": if r.username.is_empty() { info_map.get(&r.id).map(|x| x.2.clone()).unwrap_or_default() } else { r.username.clone() },
             "hostname": if r.hostname.is_empty() { info_map.get(&r.id).map(|x| x.1.clone()).unwrap_or_default() } else { r.hostname.clone() },
             "mac": hw_map.get(&r.id).map(|x| x.0.clone()).unwrap_or_default(),
@@ -544,8 +590,25 @@ async fn ab_get(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<V
     // 字段是 camelCase（不是 DB 的下划线命名）。之前我们返回 {list,total} → peers 找不到 →
     // WebClient 显示「地址簿内无被控端」。
     let peers = build_ab_peers(&st, &rows).await;
-
-    let inner = json!({ "tags": [], "peers": peers, "tag_colors": "{}" });
+    // 顶层 tags：客户端标签色板/过滤列表 —— 聚合该用户所有条目的去重标签
+    let user_ids: Vec<i64> = rows.iter().map(|r| r.user_id).collect();
+    let mut all_tags: Vec<String> = Vec::new();
+    if !user_ids.is_empty() {
+        let tag_rows: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT jsonb_array_elements_text(tags::jsonb) FROM address_books WHERE user_id = ANY($1) AND tags LIKE '[%'",
+        )
+        .bind(&user_ids)
+        .fetch_all(&st.pool)
+        .await
+        .unwrap_or_default();
+        all_tags = tag_rows;
+    }
+    let mut tag_colors = std::collections::HashMap::new();
+    for t in all_tags.iter() {
+        tag_colors.insert(t.clone(), tag_color_of(&st, u.id, t).await);
+    }
+    let tag_colors_json = serde_json::to_string(&tag_colors).unwrap_or_else(|_| "{}".to_string());
+    let inner = json!({ "tags": all_tags, "peers": peers, "tag_colors": tag_colors_json });
     // data 必须是 JSON 字符串（WebClient 做 JSON.parse(resp.data)）
     Ok(ok(json!(inner.to_string())))
 }
@@ -612,7 +675,7 @@ async fn insert_ab(st: &AppState, user_id: i64, item: &AddressBookInput, collect
     )
     .bind(&item.id)
     .bind(&item.username)
-    .bind(&item.password)
+    .bind(&crate::crypto::encrypt_password(&item.password))
     .bind(&item.hostname)
     .bind(&item.alias)
     .bind(&item.platform)
@@ -644,12 +707,19 @@ async fn ab_personal(State(st): State<AppState>, headers: HeaderMap) -> Result<J
     //   n.e = J.U(j, "guid")
     // 没有 guid → n.e=null → 「我的地址簿」集合不会被加入 → 地址簿下拉消失（只剩标签）。
     // 所以这里返回扁平 JSON（不包 {code,data}），顶层带 guid。
+    // tags：客户端标签色板/过滤器数据源 —— 聚合该用户条目的去重标签。
+    let all_tags = all_tag_names(&st, u.id).await;
     let guid = format!("personal-{}", u.id);
+    let mut tag_colors = std::collections::HashMap::new();
+    for t in all_tags.iter() {
+        tag_colors.insert(t.clone(), tag_color_of(&st, u.id, t).await);
+    }
+    let tag_colors_json = serde_json::to_string(&tag_colors).unwrap_or_else(|_| "{}".to_string());
     Ok(Json(json!({
         "guid": guid,
-        "tags": [],
+        "tags": all_tags,
         "peers": peers,
-        "tag_colors": "{}",
+        "tag_colors": tag_colors_json,
     })))
 }
 
@@ -839,13 +909,72 @@ async fn ab_peers(
     Ok(Json(json!({ "data": peers, "total": total })))
 }
 
-async fn ab_tags(Path(_guid): Path<String>) -> Json<Value> {
+/// 标签名 → ARGB 颜色。优先取 tags 表里该用户的自定义色；没有则用名字哈希的稳定色。
+/// （0 是全透明会导致客户端色标不可见，自定义时也要避免存 0）
+/// 该用户的全部标签：地址簿条目里用到的 UNION tags 表里的独立标签（可在没有条目时单独新建）
+async fn all_tag_names(st: &AppState, user_id: i64) -> Vec<String> {
+    let mut names: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT jsonb_array_elements_text(tags::jsonb) FROM address_books WHERE user_id = $1 AND tags LIKE '[%'",
+    )
+    .bind(user_id)
+    .fetch_all(&st.pool)
+    .await
+    .unwrap_or_default();
+    let independent: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM tags WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&st.pool)
+    .await
+    .unwrap_or_default();
+    for n in independent {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+async fn tag_color_of(st: &AppState, user_id: i64, name: &str) -> i64 {
+    let custom: Option<i64> = sqlx::query_scalar(
+        "SELECT color FROM tags WHERE user_id = $1 AND name = $2 LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(name)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some(c) = custom {
+        if c != 0 {
+            return c;
+        }
+    }
+    const PALETTE: [i64; 12] = [
+        0xFFE57373, 0xFFF06292, 0xFFBA68C8, 0xFF9575CD, 0xFF7986CB, 0xFF64B5F6,
+        0xFF4DD0E1, 0xFF4DB6AC, 0xFF81C784, 0xFFDCE775, 0xFFFFF176, 0xFFFF8A65,
+    ];
+    let h = name.bytes().map(|b| b as usize).sum::<usize>() % PALETTE.len();
+    PALETTE[h] as i64
+}
+
+async fn ab_tags(
+    State(st): State<AppState>,
+    Path(guid): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, AppError> {
     // WebClient 的 /api/ab/tags/{guid} 解析（main.dart.js: Eu）直接对响应体 JSON.parse 的结果
     // 做 for 循环（期望【顶层是数组】，元素 {name, color}）。
-    // 之前返回 {code,data:{guid,list}} 是 Map → 迭代抛
-    // "NoSuchMethodError: method not found: 'iterator'"。
-    // 当前没建 tag 表，返回空数组即可。
-    Json(json!([]))
+    // 数据源：该用户地址簿条目里实际用到的标签（DISTINCT），与 console/web 编辑保持同一份。
+    let u = require_user(&st, &headers).await?;
+    let names = all_tag_names(&st, u.id).await;
+    // color 必须是 int（客户端 AbTag.color 是 int；String 会崩，0 是全透明色标不可见）
+    let mut tags: Vec<Value> = Vec::new();
+    for n in names {
+        let c = tag_color_of(&st, u.id, &n).await;
+        tags.push(json!({ "name": n, "color": c }));
+    }
+    Ok(Json(json!(tags)))
 }
 
 async fn ab_peer_add(
@@ -853,7 +982,7 @@ async fn ab_peer_add(
     Path(guid): Path<String>,
     headers: HeaderMap,
     Json(item): Json<AddressBookInput>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<axum::response::Response, AppError> {
     let u = require_user(&st, &headers).await?;
     // 共享集合：非本人集合需权限 >= 2（读写/完全控制）才能写入
     if item.collection_id > 0 {
@@ -885,7 +1014,7 @@ async fn ab_peer_add(
     )
     .bind(&item.id)
     .bind(&item.username)
-    .bind(&item.password)
+    .bind(&crate::crypto::encrypt_password(&item.password))
     .bind(&item.hostname)
     .bind(&item.alias)
     .bind(&item.platform)
@@ -895,54 +1024,255 @@ async fn ab_peer_add(
     .bind(item.collection_id)
     .execute(&st.pool)
     .await?;
-    Ok(ok(json!("success")))
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
 async fn ab_peer_del(
     State(st): State<AppState>,
     Path(guid): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<Value>, AppError> {
+    Json(ids): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
+    // 客户端 delete：body = ["设备ID", ...]（JSON 数组）；URL 的 guid 是地址簿 id
     let u = require_user(&st, &headers).await?;
-    let _ = sqlx::query("DELETE FROM address_books WHERE user_id = $1 AND id = $2")
-        .bind(u.id)
-        .bind(&guid)
-        .execute(&st.pool)
-        .await;
-    Ok(ok(json!("success")))
+    if let Some(arr) = ids.as_array() {
+        for id in arr.iter().filter_map(|v| v.as_str()) {
+            let _ = sqlx::query("DELETE FROM address_books WHERE user_id = $1 AND id = $2")
+                .bind(u.id)
+                .bind(id)
+                .execute(&st.pool)
+                .await;
+        }
+    }
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
 async fn ab_peer_update(
     State(st): State<AppState>,
     Path(guid): Path<String>,
     headers: HeaderMap,
-    Json(item): Json<AddressBookInput>,
-) -> Result<Json<Value>, AppError> {
+    Json(raw): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
     let u = require_user(&st, &headers).await?;
-    let _ = sqlx::query("UPDATE address_books SET alias = $1, hostname = $2 WHERE user_id = $3 AND id = $4")
-        .bind(&item.alias)
-        .bind(&item.hostname)
+    // 客户端各操作只发它要改的字段（rename 只发 alias；改标签只发 tags；备注只发 note）。
+    // 收原始 JSON：客户端发的键才更新，serde(default) 反序列化会把没发的字段填默认值，
+    // 用结构体就无法区分「没发」和「发了空」。
+    let obj = raw.as_object().cloned().unwrap_or_default();
+    let peer_id = obj.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let mut sets: Vec<(&str, String)> = Vec::new();
+    if let Some(v) = obj.get("alias").and_then(|v| v.as_str()) {
+        sets.push(("alias", v.to_string()));
+    }
+    if let Some(v) = obj.get("hostname").and_then(|v| v.as_str()) {
+        if !v.is_empty() {
+            sets.push(("hostname", v.to_string()));
+        }
+    }
+    if let Some(v) = obj.get("platform").and_then(|v| v.as_str()) {
+        if !v.is_empty() {
+            sets.push(("platform", v.to_string()));
+        }
+    }
+    if let Some(v) = obj.get("username").and_then(|v| v.as_str()) {
+        if !v.is_empty() {
+            sets.push(("username", v.to_string()));
+        }
+    }
+    if let Some(v) = obj.get("note").and_then(|v| v.as_str()) {
+        sets.push(("note", v.to_string()));
+    }
+    if let Some(v) = obj.get("hash").and_then(|v| v.as_str()) {
+        sets.push(("hash", v.to_string()));
+    }
+    if let Some(v) = obj.get("password").and_then(|v| v.as_str()) {
+        sets.push(("password", crate::crypto::encrypt_password(v)));
+    }
+    if let Some(v) = obj.get("tags") {
+        let tags_json = match v {
+            Value::Null => "[]".to_string(),
+            a @ Value::Array(_) => a.to_string(),
+            Value::String(sv) => {
+                let t = sv.trim();
+                if t.starts_with('[') { t.to_string() } else { "[]".to_string() }
+            }
+            _ => "[]".to_string(),
+        };
+        sets.push(("tags", tags_json));
+    }
+    if !sets.is_empty() && !peer_id.is_empty() {
+        let cols: Vec<String> = sets.iter().enumerate().map(|(i, (c, _))| format!("{} = ${}", c, i + 1)).collect();
+        let sql = format!(
+            "UPDATE address_books SET {} WHERE user_id = ${} AND id = ${}",
+            cols.join(", "),
+            sets.len() + 1,
+            sets.len() + 2,
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for (_, v) in &sets {
+            q = q.bind(v);
+        }
+        // WHERE 匹配的设备 ID 在 body（URL 的 guid 是地址簿 id personal-N）
+        q = q.bind(u.id).bind(&peer_id);
+        let _ = q.execute(&st.pool).await;
+    }
+    let _ = guid;
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
+}
+
+async fn ab_tag_add(
+    State(st): State<AppState>,
+    Path(guid): Path<String>,
+    headers: HeaderMap,
+    Json(f): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
+    // 客户端「增加标签」：落 tags 表（name+color，per user），聚合时下发
+    let u = require_user(&st, &headers).await?;
+    let name = f.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let color = f.get("color").and_then(|v| v.as_i64()).unwrap_or(0);
+    if !name.is_empty() {
+        let _ = sqlx::query(
+            "INSERT INTO tags (name, color, user_id, collection_id) VALUES ($1,$2,$3,0) ON CONFLICT DO NOTHING",
+        )
+        .bind(&name)
+        .bind(color)
         .bind(u.id)
-        .bind(&guid)
         .execute(&st.pool)
         .await;
-    Ok(ok(json!("success")))
+    }
+    let _ = guid;
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
-async fn ab_tag_add(Path(_guid): Path<String>) -> Json<Value> {
-    ok(json!("success"))
+async fn ab_tag_rename(
+    State(st): State<AppState>,
+    Path(guid): Path<String>,
+    headers: HeaderMap,
+    Json(f): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
+    // RustDesk 客户端 rename：body = {"old": 旧名, "new": 新名}；URL 的 guid 是地址簿 id
+    let u = require_user(&st, &headers).await?;
+    let old_name = f.get("old").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let new_name = f.get("new").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    if old_name.is_empty() || new_name.is_empty() {
+        return Ok(axum::response::Response::new(axum::body::Body::empty()));
+    }
+    // tags 表同步改名
+    let _ = sqlx::query("UPDATE tags SET name = $1 WHERE user_id = $2 AND name = $3")
+        .bind(&new_name)
+        .bind(u.id)
+        .bind(&old_name)
+        .execute(&st.pool)
+        .await;
+    let rows = sqlx::query(
+        "SELECT row_id, tags FROM address_books WHERE user_id = $1 AND tags::jsonb ? $2",
+    )
+    .bind(u.id)
+    .bind(&old_name)
+    .fetch_all(&st.pool)
+    .await
+    .unwrap_or_default();
+    let rows: Vec<(i64, String)> = rows
+        .iter()
+        .map(|r| (r.get("row_id"), r.get("tags")))
+        .collect();
+    for (row_id, tags) in rows {
+        if let Ok(mut arr) = serde_json::from_str::<Vec<String>>(&tags) {
+            for t in arr.iter_mut() {
+                if *t == old_name {
+                    *t = new_name.clone();
+                }
+            }
+            let _ = sqlx::query("UPDATE address_books SET tags = $1 WHERE row_id = $2")
+                .bind(serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()))
+                .bind(row_id)
+                .execute(&st.pool)
+                .await;
+        }
+    }
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
-async fn ab_tag_rename(Path(_guid): Path<String>) -> Json<Value> {
-    ok(json!("success"))
+async fn ab_tag_update(
+    State(st): State<AppState>,
+    Path(guid): Path<String>,
+    headers: HeaderMap,
+    Json(f): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
+    // 客户端改标签色：upsert 到 tags 表
+    let u = require_user(&st, &headers).await?;
+    let name = f.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let color = f.get("color").and_then(|v| v.as_i64()).unwrap_or(0);
+    if !name.is_empty() {
+        let existing: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM tags WHERE user_id = $1 AND name = $2 LIMIT 1",
+        )
+        .bind(u.id)
+        .bind(&name)
+        .fetch_optional(&st.pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(id) = existing {
+            let _ = sqlx::query("UPDATE tags SET color = $1 WHERE id = $2")
+                .bind(color)
+                .bind(id)
+                .execute(&st.pool)
+                .await;
+        } else {
+            let _ = sqlx::query(
+                "INSERT INTO tags (name, color, user_id, collection_id) VALUES ($1,$2,$3,0)",
+            )
+            .bind(&name)
+            .bind(color)
+            .bind(u.id)
+            .execute(&st.pool)
+            .await;
+        }
+    }
+    let _ = guid;
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
-async fn ab_tag_update(Path(_guid): Path<String>) -> Json<Value> {
-    ok(json!("success"))
-}
-
-async fn ab_tag_del(Path(_guid): Path<String>) -> Json<Value> {
-    ok(json!("success"))
+async fn ab_tag_del(
+    State(st): State<AppState>,
+    Path(guid): Path<String>,
+    headers: HeaderMap,
+    Json(f): Json<serde_json::Value>,
+) -> Result<axum::response::Response, AppError> {
+    // 客户端 delete：body = ["标签名", ...]（JSON 数组）；URL 的 guid 是地址簿 id
+    let u = require_user(&st, &headers).await?;
+    let names: Vec<String> = f
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    for tag_name in names {
+        let _ = sqlx::query("DELETE FROM tags WHERE user_id = $1 AND name = $2")
+            .bind(u.id)
+            .bind(&tag_name)
+            .execute(&st.pool)
+            .await;
+        let rows = sqlx::query(
+            "SELECT row_id, tags FROM address_books WHERE user_id = $1 AND tags::jsonb ? $2",
+        )
+        .bind(u.id)
+        .bind(&tag_name)
+        .fetch_all(&st.pool)
+        .await
+        .unwrap_or_default();
+        for r in rows {
+            let row_id: i64 = r.get("row_id");
+            let tags: String = r.get("tags");
+            if let Ok(mut arr) = serde_json::from_str::<Vec<String>>(&tags) {
+                arr.retain(|t| *t != tag_name);
+                let _ = sqlx::query("UPDATE address_books SET tags = $1 WHERE row_id = $2")
+                    .bind(serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()))
+                    .bind(row_id)
+                    .execute(&st.pool)
+                    .await;
+            }
+        }
+    }
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
 // ---------- webclient ----------

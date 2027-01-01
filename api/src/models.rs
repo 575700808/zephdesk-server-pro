@@ -68,6 +68,8 @@ pub struct AddressBook {
     pub alias: String,
     pub platform: String,
     pub tags: String,
+    #[serde(default)]
+    pub note: String,
     pub hash: String,
     pub user_id: i64,
     pub force_always_relay: bool,

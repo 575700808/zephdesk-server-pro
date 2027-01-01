@@ -59,7 +59,65 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/022_nics.sql"),
 ];
 
+/// D4 审计防篡改触发器：plpgsql $$块$$ 内含分号，不能走 split(';') 逐句执行，
+/// 单独整文件执行（幂等：CREATE OR REPLACE + DROP TRIGGER IF EXISTS）
+const RAW_MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/023_d_security_triggers.sql"),
+];
+
+/// 把含 plpgsql $$...$$ 块的 SQL 文件拆成单语句：$$ 内的分号不切，
+/// 语句边界 = 非 $$ 状态下行尾分号
+fn split_raw_sql(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_dollar = false;
+    for line in sql.lines() {
+        let mut s = line;
+        loop {
+            match s.find("$$") {
+                Some(p) => {
+                    cur.push_str(&s[..p + 2]);
+                    s = &s[p + 2..];
+                    in_dollar = !in_dollar;
+                }
+                None => {
+                    cur.push_str(s);
+                    break;
+                }
+            }
+        }
+        cur.push('\n');
+        let trimmed = cur.trim();
+        if !in_dollar && trimmed.ends_with(';') {
+            let t = trimmed.trim_end_matches(';').trim();
+            if !t.is_empty() {
+                out.push(t.to_string());
+            }
+            cur.clear();
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
 pub async fn run_migrations(pool: &PgPool) -> Result<()> {
+    // 先跑 raw 整文件迁移（触发器等 plpgsql 块）：$$...$$ 块内不分句
+    for sql in RAW_MIGRATIONS.iter() {
+        for stmt in split_raw_sql(sql) {
+            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(stmt))
+                .execute(pool)
+                .await
+            {
+                let msg = e.to_string();
+                // CREATE OR REPLACE 幂等；已存在同名且兼容的触发器也算过
+                if !msg.contains("already exists") {
+                    tracing::warn!("raw migration failed (non-fatal): {}", msg);
+                }
+            }
+        }
+    }
     // 逐条执行：按 ; 切分，但先剥掉 -- 注释行（注释可能与语句同一 chunk）
     for sql in MIGRATIONS.iter() {
     for stmt in sql.split(';') {

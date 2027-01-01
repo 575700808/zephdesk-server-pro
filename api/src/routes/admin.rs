@@ -215,6 +215,10 @@ async fn login(
     .await
     .ok()
     .flatten();
+    // D7：2FA 强制——开关开启时，未启用 2FA 的用户拒绝 console 登录（逃生门：关闭 REQUIRE_2FA 环境变量重启）
+    if st.cfg.require_2fa && !matches!(&twofa, Some((_, true))) {
+        return Err(AppError { status: axum::http::StatusCode::UNAUTHORIZED, message: "Need2FASetup".into() });
+    }
     if let Some((secret, true)) = twofa {
         let otp = f.otp.trim();
         if otp.is_empty() {
@@ -944,6 +948,10 @@ pub struct DbCmd {
 }
 
 async fn send_cmd(State(st): State<AppState>, Json(f): Json<SendCmdForm>) -> AResult {
+    // D8：配置下发默认关闭（CONFIG_PUSH_ENABLED=1 才可用）
+    if !st.cfg.config_push_enabled {
+        return Err(AppError::forbidden("ConfigPushDisabled"));
+    }
     // 通过 hbbs/hbbr 的 stdio 命令接口不易直达；先记录，返回成功
     tracing::info!("send cmd: target={} cmd={} option={}", f.target, f.cmd, f.option);
     // 这里后面可以接 hbbs 的 tcp admin 端口（21115/21117）
