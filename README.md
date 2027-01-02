@@ -23,7 +23,6 @@
 
 - 账号体系（登录/JWT、2FA、SMTP、OIDC、LDAP）
 - 权限模型（角色 + 权限位，参考 Snipe-IT）：超级管理员 / 管理员 / 普通用户，可自定义角色
-- 组织架构：公司（分公司）→ 部门 → 位置
 - 设备管理、分组、地址簿（标签/颜色/备注全链路客户端双向同步）、策略、安全设置、审计日志、API Token
 - Web 控制台（`/console/web/`，内嵌 RustDesk WebClient）
 - 普通用户面板（用户中心：我的设备/地址簿/账号设置，中英双语，统一登录入口 + 控制台入口）
@@ -69,7 +68,7 @@ cd admin && npm install && npx max build
 ## 与上游的关系
 
 本项目的原有功能基于 RustDesk 的 API 生态（AGPL-3.0）。ZephDesk Server Pro 的
-权限体系、组织架构、Web 控制台、用户面板等为自研实现。
+权限体系、Web 控制台、用户面板、审计与安全加固等为自研实现。
 
 本软件与 RustDesk 官方（Purslane Tech Pte. Ltd.）**没有任何隶属、合作或背书关系**；
 文中出现的 "RustDesk" 仅作来源描述（描述性引用），其商标归权利所有人所有。
